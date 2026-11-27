@@ -253,6 +253,12 @@ class Settings(models.Model):
     # endpoint refuses to change a locked role, so a student can't later promote
     # themselves to teacher to read other students' data.
     role_chosen = models.BooleanField(default=False)
+    # A student's name, as AES-GCM ciphertext only (see myapp/privacy.py). Never
+    # read it directly: privacy.reveal_names checks access and audits.
+    display_name_ct = models.BinaryField(null=True, blank=True, editable=False)
+    # Keyed hash of the user's Google email, refreshed at each login. Only the
+    # audited `find_user` command searches it; without the pepper it's useless.
+    email_lookup = models.CharField(max_length=64, blank=True, default="", db_index=True, editable=False)
 
     @classmethod
     def load(cls, user):
@@ -452,3 +458,57 @@ class DailyDeck(models.Model):
 
     def __str__(self):
         return f"Deck {self.user} {self.date} ({self.current_index}/{len(self.problems)})"
+
+
+class WrappedKey(models.Model):
+    """A data-encryption key, stored only in Cloud KMS-wrapped form.
+
+    The service generates the key itself on first use and wraps it with
+    `kms_key`, so no person ever sees the plaintext key. Unwrapping needs
+    decrypt rights on the KMS key, which only the Cloud Run service account
+    holds; every unwrap is a Cloud KMS audit-log entry.
+    """
+    label = models.CharField(max_length=50, unique=True)
+    kms_key = models.CharField(max_length=300)
+    wrapped = models.BinaryField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"WrappedKey({self.label})"
+
+
+class AccessEvent(models.Model):
+    """Append-only record of someone seeing a student's name.
+
+    Written by `privacy.reveal_names` (a teacher viewing their students) and
+    `privacy.reveal_for_admin` (the audited break-glass path). `actor_id` is a
+    plain integer, not a foreign key, so the record outlives the actor's
+    account. Each row is mirrored to the `myapp.audit` logger, which Cloud
+    Logging routes to a locked bucket, so editing this table doesn't erase the
+    trail.
+    """
+    TEACHER = "teacher"
+    ADMIN = "admin"
+    ACTOR_KINDS = [(TEACHER, "Teacher"), (ADMIN, "Admin")]
+
+    at = models.DateTimeField(auto_now_add=True, db_index=True)
+    actor_id = models.IntegerField(null=True, blank=True)
+    actor_kind = models.CharField(max_length=10, choices=ACTOR_KINDS)
+    purpose = models.CharField(max_length=50)
+    student_ids = models.JSONField(default=list)
+    request_path = models.CharField(max_length=500, blank=True, default="")
+    reason = models.TextField(blank=True, default="")
+
+    class Meta:
+        ordering = ["-at"]
+
+    def save(self, *args, **kwargs):
+        if self.pk is not None:
+            raise ValueError("AccessEvent rows are append-only")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("AccessEvent rows are append-only")
+
+    def __str__(self):
+        return f"{self.at:%Y-%m-%d %H:%M} {self.actor_kind} {self.actor_id} {self.purpose}"

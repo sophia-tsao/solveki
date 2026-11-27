@@ -23,6 +23,11 @@ describe('Settings', () => {
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   });
+
+  it('shows the Support ID users quote instead of a name or email', () => {
+    renderWithClient(<Settings supportId={42} onLoggedOut={() => {}} />);
+    expect(screen.getByText(/Support ID:/)).toHaveTextContent('Support ID: 42');
+  });
 });
 
 describe('Settings — account actions', () => {

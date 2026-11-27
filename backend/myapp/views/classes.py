@@ -8,6 +8,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 from django.views.decorators.csrf import csrf_exempt
 
+from .. import privacy
 from ..models import Assignment, AssignmentClass, AssignmentTopic, Classroom, ClassEnrollment, Course, Topic
 from .common import _require_auth, _require_teacher
 from .assignments import _start_assignment_for, overdue_by_student
@@ -149,14 +150,14 @@ def class_students(request, class_id):
     activity = activity_by_student(ids, _client_today(request))
     class_assignments = list(Assignment.objects.filter(class_links__classroom=classroom).distinct())
     overdue = overdue_by_student(class_assignments, timezone.now(), class_id=classroom.id)
+    names = privacy.reveal_names(request.user, ids, "class_roster", request)
     students = []
     for e in enrollments:
         u = e.student
         act = activity[u.id]
         students.append({
             "id": u.id,
-            "name": (u.get_full_name() or u.username or u.email),
-            "email": u.email,
+            "name": names.get(u.id, privacy.fallback_name(u)),
             "joined_at": e.joined_at.isoformat(),
             "proficiency": bands[u.id],
             "cards_7d": act["cards"],
@@ -228,13 +229,14 @@ def class_progress(request, class_id):
     ids = [e.student_id for e in enrollments]
     cells = band_matrix(ids, [t.id for t in topics], today)
     activity = activity_by_student(ids, today)
+    names = privacy.reveal_names(request.user, ids, "class_progress", request)
     students = []
     for e in enrollments:
         u = e.student
         last = activity[u.id]["last_active"]
         students.append({
             "id": u.id,
-            "name": (u.get_full_name() or u.username or u.email),
+            "name": names.get(u.id, privacy.fallback_name(u)),
             "last_active": last.isoformat() if last else None,
             "cells": {str(t.id): cells.get((u.id, t.id)) for t in topics},
         })
@@ -294,7 +296,7 @@ def join_class(request):
     return JsonResponse({
         "id": classroom.id,
         "name": classroom.name,
-        "teacher": (classroom.teacher.get_full_name() or classroom.teacher.username),
+        "teacher": privacy.teacher_name(classroom.teacher),
     })
 
 
@@ -315,6 +317,6 @@ def my_classes(request):
         classes_out.append({
             "id": c.id,
             "name": c.name,
-            "teacher": (c.teacher.get_full_name() or c.teacher.username),
+            "teacher": privacy.teacher_name(c.teacher),
         })
     return JsonResponse({"classes": classes_out})

@@ -36,7 +36,7 @@ RUN python -m compileall -q --invalidation-mode unchecked-hash /usr/local/lib/py
 # Gather static files (Django admin, etc.) into STATIC_ROOT for WhiteNoise.
 # Needs no DB. DEBUG must be off so manifest storage behaves; DATABASE_URL is
 # unset here so it falls back to SQLite, which collectstatic never touches.
-RUN DEBUG=0 SECRET_KEY=build-only python manage.py collectstatic --noinput
+RUN DEBUG=0 SECRET_KEY=build-only IDENTITY_PEPPER=build-only NAME_KMS_KEY=build-only python manage.py collectstatic --noinput
 
 # Cloud Run injects $PORT (usually 8080). Shell form so $PORT expands at runtime.
 #

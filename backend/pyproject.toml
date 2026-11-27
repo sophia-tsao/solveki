@@ -8,6 +8,7 @@ dependencies = [
     "django-cors-headers",
     "google-auth[requests]",
     "cachecontrol",             # cache Google's OAuth signing certs across logins
+    "cryptography",             # AES-GCM for students' encrypted names (myapp/privacy.py)
     "mathgenerator==1.5.0",
     # Verify TLS against the OS trust store so HTTPS-intercepting antivirus /
     # proxies (whose re-signing root is trusted by the OS but not by certifi)

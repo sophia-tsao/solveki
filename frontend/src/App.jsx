@@ -264,7 +264,7 @@ function App() {
         )}
         {page === "teacher-guide" && <TeacherGuide onGoToClasses={() => navigate("classes")} onGoToAssignments={() => navigate("teacher-assignments")} />}
         {/* Shared */}
-        {page === "settings" && <Settings onLoggedOut={handleLoggedOut} />}
+        {page === "settings" && <Settings supportId={user.id} onLoggedOut={handleLoggedOut} />}
       </main>
     </div>
   );

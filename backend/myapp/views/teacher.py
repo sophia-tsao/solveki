@@ -9,6 +9,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 from django.views.decorators.csrf import csrf_exempt
 
+from .. import privacy
 from ..models import (
     Assignment, Classroom, ClassEnrollment, Topic, TopicReview, Settings,
     AssignmentClass, AssignmentTopic, StudentAssignment, AnswerRecord,
@@ -289,10 +290,6 @@ def overview_focus(request):
     })
 
 
-def _display_name(user):
-    return user.get_full_name() or user.username or user.email
-
-
 def _home_class_of(teacher, student_ids):
     """Map student id -> the first (oldest) of the teacher's classes they're in."""
     out = {}
@@ -305,10 +302,10 @@ def _home_class_of(teacher, student_ids):
     return out
 
 
-def _attention_items(teacher, student_ids, class_id, today, now, week, assignments, summaries):
+def _attention_items(request, student_ids, class_id, today, now, week, assignments, summaries):
     """The ranked "needs attention" list for the teacher home (see `overview_summary`)."""
-    User = get_user_model()
-    names = {u.id: _display_name(u) for u in User.objects.filter(id__in=student_ids)}
+    teacher = request.user
+    names = privacy.reveal_names(teacher, student_ids, "needs_attention", request)
     home = {sid: class_id for sid in student_ids} if class_id else _home_class_of(teacher, student_ids)
     ids = set(student_ids)
     items = []
@@ -452,7 +449,7 @@ def overview_summary(request):
             "overdue": sum(len(v) for sid, v in overdue.items() if sid in ids),
         },
         "needs_attention": _attention_items(
-            request.user, student_ids, class_id, today, now, week, assignments, summaries,
+            request, student_ids, class_id, today, now, week, assignments, summaries,
         ),
         "due_soon": due_soon[:DUE_SOON_LIMIT],
     })
@@ -738,8 +735,8 @@ def student_detail(request, student_id):
     return JsonResponse({
         "student": {
             "id": student.id,
-            "name": (student.get_full_name() or student.username or student.email),
-            "email": student.email,
+            "name": privacy.reveal_names(request.user, [student.id], "student_detail", request)
+            .get(student.id, privacy.fallback_name(student)),
         },
         "classes": [{"id": c.id, "name": c.name} for c in classes],
         "benchmarks": benchmarks,

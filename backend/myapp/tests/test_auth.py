@@ -9,6 +9,8 @@ from unittest import mock
 from django.test import TestCase, Client, override_settings
 from django.contrib.auth import get_user_model
 
+from myapp import privacy
+from myapp.models import Settings
 from .factories import make_user
 
 User = get_user_model()
@@ -30,8 +32,9 @@ class MeTests(TestCase):
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertTrue(data["authenticated"])
-        self.assertEqual(data["user"]["email"], user.email)
+        self.assertNotIn("email", data["user"])
         self.assertEqual(data["user"]["name"], "Ada Lovelace")
+        self.assertEqual(data["user"]["id"], user.id)  # the Support ID
 
 
 @override_settings(GOOGLE_OAUTH_CLIENT_ID="test-client-id")
@@ -78,37 +81,72 @@ class GoogleLoginTests(TestCase):
         self.assertEqual(response.status_code, 401)
 
     @mock.patch("myapp.views.google_id_token.verify_oauth2_token")
-    def test_creates_user_on_first_login(self, mock_verify):
+    def test_creates_user_on_first_login_keeping_no_google_identity(self, mock_verify):
         mock_verify.return_value = {
             "email": "new@example.com",
             "email_verified": True,
             "sub": "google-sub-42",
             "given_name": "New",
             "family_name": "User",
+            "picture": "https://example.com/p.png",
         }
         response = self._post({"credential": "abc"})
         self.assertEqual(response.status_code, 200)
-        self.assertTrue(response.json()["authenticated"])
-        self.assertTrue(response.json()["is_new_user"])
-        user = User.objects.get(username="google-sub-42")
-        self.assertEqual(user.email, "new@example.com")
-        self.assertEqual(user.first_name, "New")
+        data = response.json()
+        self.assertTrue(data["authenticated"])
+        self.assertTrue(data["is_new_user"])
+        self.assertNotIn("email", data["user"])
+        user = User.objects.get(username=privacy.login_key("google-sub-42"))
+        self.assertTrue(user.username.startswith("g_"))
+        self.assertNotIn("google-sub-42", user.username)
+        self.assertEqual((user.email, user.first_name, user.last_name), ("", "", ""))
+        self.assertEqual(
+            Settings.objects.get(user=user).email_lookup, privacy.email_lookup_key("NEW@example.com"),
+        )
+        self.assertFalse(User.objects.filter(username="google-sub-42").exists())
 
     @mock.patch("myapp.views.google_id_token.verify_oauth2_token")
-    def test_returning_user_email_refreshed(self, mock_verify):
-        User.objects.create_user(username="google-sub-42", email="old@example.com")
+    def test_returning_user_is_the_same_account(self, mock_verify):
+        mock_verify.return_value = {"email": "a@example.com", "email_verified": True, "sub": "s-7"}
+        first = self._post({"credential": "abc"}).json()["user"]["id"]
+        mock_verify.return_value = {"email": "b@example.com", "email_verified": True, "sub": "s-7"}
+        response = self._post({"credential": "abc"})
+        self.assertFalse(response.json()["is_new_user"])
+        self.assertEqual(response.json()["user"]["id"], first)
+        self.assertEqual(
+            Settings.objects.get(user_id=first).email_lookup, privacy.email_lookup_key("b@example.com"),
+        )
+
+    @mock.patch("myapp.views.google_id_token.verify_oauth2_token")
+    def test_legacy_account_is_migrated_on_login(self, mock_verify):
+        # An account made before the privacy change: raw sub, email, plain name.
+        legacy = User.objects.create_user(
+            username="google-sub-42", email="old@example.com", first_name="Ada", last_name="Lovelace",
+        )
         mock_verify.return_value = {
-            "email": "fresh@example.com",
-            "email_verified": True,
-            "sub": "google-sub-42",
+            "email": "fresh@example.com", "email_verified": True, "sub": "google-sub-42",
         }
         response = self._post({"credential": "abc"})
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.json()["is_new_user"])
-        user = User.objects.get(username="google-sub-42")
-        self.assertEqual(user.email, "fresh@example.com")
-        # No duplicate account created.
-        self.assertEqual(User.objects.filter(username="google-sub-42").count(), 1)
+        self.assertEqual(response.json()["user"]["name"], "Ada Lovelace")
+        legacy.refresh_from_db()
+        self.assertEqual(legacy.username, privacy.login_key("google-sub-42"))
+        self.assertEqual((legacy.email, legacy.first_name, legacy.last_name), ("", "", ""))
+        self.assertIsNotNone(Settings.objects.get(user=legacy).display_name_ct)
+        self.assertEqual(User.objects.count(), 1)
+
+    @mock.patch("myapp.views.google_id_token.verify_oauth2_token")
+    def test_login_logs_contain_no_email_or_name(self, mock_verify):
+        mock_verify.return_value = {
+            "email": "secret@example.com", "email_verified": True, "sub": "google-sub-9",
+            "given_name": "Secret", "family_name": "Person",
+        }
+        with self.assertLogs("myapp", level="DEBUG") as logs:
+            self._post({"credential": "the-token"})
+        text = " | ".join(logs.output)
+        for leaked in ("secret@example.com", "Secret", "Person", "the-token", "google-sub-9"):
+            self.assertNotIn(leaked, text)
 
 
 class TestLoginTests(TestCase):
@@ -129,7 +167,7 @@ class TestLoginTests(TestCase):
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertTrue(data["authenticated"])
-        self.assertEqual(data["user"]["email"], "e2e@example.com")
+        self.assertEqual(data["user"]["name"], "E2E User")
         # A real session is established: the follow-up request is authenticated.
         self.assertTrue(self.client.get("/auth/me/").json()["authenticated"])
 

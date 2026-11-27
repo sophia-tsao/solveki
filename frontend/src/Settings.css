@@ -29,6 +29,16 @@
     letter-spacing: 0.04em;
 }
 
+.settings-support-id {
+    margin: 0;
+    font-size: 14px;
+    color: #111827;
+}
+
+.settings-support-hint {
+    color: #6b7280;
+}
+
 .settings-error {
     margin: 0;
     font-size: 14px;

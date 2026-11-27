@@ -197,7 +197,7 @@ describe('ClassDetail', () => {
       if (opts?.method === 'PATCH') return json({ ...CLASS, ...JSON.parse(opts.body) });
       if (url.startsWith('/classes/1/students/')) {
         return json({ students: [{
-          id: 3, name: 'Ada', email: 'a@x.org', joined_at: '2026-10-01T00:00:00Z', proficiency: BANDS_MIXED,
+          id: 3, name: 'Ada', joined_at: '2026-10-01T00:00:00Z', proficiency: BANDS_MIXED,
           cards_7d: 12, accuracy_7d: 80, last_active: '2026-10-23', overdue_count: 2,
         }] });
       }
@@ -264,7 +264,7 @@ describe('StudentDetail', () => {
 
   it('shows practice consistency, this week, and struggled topics', async () => {
     apiFetch.mockResolvedValueOnce(json({
-      student: { id: 3, name: 'Ada', email: 'a@x.org' },
+      student: { id: 3, name: 'Ada' },
       topics: [], upcoming: [], assignments: [],
       activity: {
         days, days_practiced: 3, streak: 3,
@@ -286,7 +286,7 @@ describe('StudentDetail', () => {
 
   it('shows a dash for accuracy and flags a quiet week', async () => {
     apiFetch.mockResolvedValueOnce(json({
-      student: { id: 3, name: 'Ada', email: 'a@x.org' },
+      student: { id: 3, name: 'Ada' },
       topics: [], upcoming: [], assignments: [],
       activity: { days, days_practiced: 0, streak: 0, week: { cards_answered: 0, seconds: 0, accuracy: null } },
       struggled: [],
@@ -307,7 +307,7 @@ describe('StudentDetail', () => {
       assigned_at: `2026-10-${day}T12:00:00Z`, due_at: null, ...extra,
     });
     apiFetch.mockResolvedValueOnce(json({
-      student: { id: 3, name: 'Ada', email: 'a@x.org' },
+      student: { id: 3, name: 'Ada' },
       topics: [], upcoming: [],
       assignments: [
         assignment(1, 10, { overdue: true, due_at: '2026-10-20T12:00:00Z' }), assignment(2, 20), assignment(3, 12),
@@ -331,7 +331,7 @@ describe('StudentDetail', () => {
 
   it('opens an assignment from its row', async () => {
     apiFetch.mockResolvedValueOnce(json({
-      student: { id: 3, name: 'Ada', email: 'a@x.org' },
+      student: { id: 3, name: 'Ada' },
       topics: [], upcoming: [],
       assignments: [{
         assignment_id: 9, title: 'Fractions', class_name: 'Period 1', status: 'done',
@@ -348,7 +348,7 @@ describe('StudentDetail', () => {
 
   it('lists topics with band, accuracy and next review, weakest first', async () => {
     apiFetch.mockResolvedValueOnce(json({
-      student: { id: 3, name: 'Ada', email: 'a@x.org' },
+      student: { id: 3, name: 'Ada' },
       topics: [
         { id: 2, topic_name: 'Slope', interval: 30, accuracy_30d: 90, due_date: '2026-11-20' },
         { id: 1, topic_name: 'Ratios', interval: 1, accuracy_30d: 40, due_date: '2026-10-21' },
@@ -373,7 +373,7 @@ describe('StudentDetail', () => {
       url.startsWith('/classes/5/students/')
         ? json({ students: [{ id: 4, name: 'Cy' }, { id: 3, name: 'Ada' }, { id: 2, name: 'Bo' }] })
         : json({
-          student: { id: 3, name: 'Ada', email: 'a@x.org' },
+          student: { id: 3, name: 'Ada' },
           classes: [{ id: 5, name: 'Period 1' }],
           benchmarks: { class_id: 5, class_name: 'Period 1', cards_7d_median: 21, seconds_7d_median: 600, accuracy_30d_class: 78 },
           topics: [], upcoming: [], assignments: [],

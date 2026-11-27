@@ -111,6 +111,9 @@ function ReportIssueForm({ onSubmit, onCancel }) {
         value={details}
         onChange={(e) => setDetails(e.target.value)}
       />
+      <p className="math-problem-report-hint">
+        Please don't include your name or other personal information.
+      </p>
       <div className="math-problem-back-actions">
         <button
           type="button"

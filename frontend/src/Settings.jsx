@@ -5,7 +5,7 @@ import { createLogger } from './logger.js';
 
 const log = createLogger('settings');
 
-function Settings({ onLoggedOut }) {
+function Settings({ supportId, onLoggedOut }) {
   const [error, setError] = useState(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
@@ -39,6 +39,13 @@ function Settings({ onLoggedOut }) {
 
       <div className="settings-account">
         <span className="settings-label">Account</span>
+        {supportId != null && (
+          // Support works from this number, never from a name or email.
+          <p className="settings-support-id">
+            Support ID: <strong>{supportId}</strong>
+            <span className="settings-support-hint"> (quote this if you contact support)</span>
+          </p>
+        )}
         <button className="settings-logout" onClick={handleLogout}>Log out</button>
 
         {confirmingDelete ? (

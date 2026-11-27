@@ -33,9 +33,10 @@ import random
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
-from myapp import srs
+from myapp import privacy, srs
 from myapp.models import (
     DailyDeck,
     DailyPractice,
@@ -146,9 +147,13 @@ class Command(BaseCommand):
                     f"expected {total}"
                 )
             # Non-admin accounts can share an email (Google vs student login),
-            # so match the non-staff row explicitly.
+            # so match the non-staff row explicitly. Accounts under the
+            # student-privacy change store no email, only its keyed hash.
             user = (
-                User.objects.filter(email=email, is_staff=False)
+                User.objects.filter(
+                    Q(email=email) | Q(settings__email_lookup=privacy.email_lookup_key(email)),
+                    is_staff=False,
+                )
                 .order_by("id")
                 .first()
             )

@@ -2,7 +2,6 @@ import datetime
 import json
 import logging
 
-from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Count
 from django.http import JsonResponse
@@ -11,6 +10,7 @@ from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_http_methods
 from django.views.decorators.csrf import csrf_exempt
 
+from .. import privacy
 from ..models import (
     AnswerRecord, Assignment, AssignmentTopic, AssignmentClass, Classroom, ClassEnrollment,
     DailyDeck, DailyTopicGrade, StudentAssignment, Topic, UserTopicSelection, TopicReview,
@@ -694,11 +694,7 @@ def assignment_results(request, assignment_id):
     work = _assignment_work(student_ids, topic_ids, started_at)
     activity = activity_by_student(student_ids, today)
 
-    User = get_user_model()
-    names = {
-        u.id: (u.get_full_name() or u.username or u.email)
-        for u in User.objects.filter(id__in=student_ids)
-    }
+    names = privacy.reveal_names(request.user, student_ids, "assignment_results", request)
 
     now = timezone.now()
     students_out = []

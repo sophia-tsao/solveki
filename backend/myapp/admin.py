@@ -1,10 +1,34 @@
 from django.contrib import admin
+from django.contrib.auth import get_user_model
+from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
 from django.utils.html import format_html_join
 from django.utils.safestring import mark_safe
 from .models import (
     Course, Topic, Settings, Classroom, ClassEnrollment, Assignment,
     AssignmentTopic, AssignmentClass, StudentAssignment, ProblemReport,
+    AccessEvent,
 )
+
+
+# Student privacy: the admin site shows accounts by ID and role only. Names
+# are stored encrypted and never decrypted here; emails aren't stored. Seeing
+# a student's name takes the audited `reveal_student` command (DESIGN.md,
+# "Student privacy").
+User = get_user_model()
+admin.site.unregister(User)
+
+
+@admin.register(User)
+class PrivateUserAdmin(DjangoUserAdmin):
+    list_display = ("id", "username", "is_staff", "date_joined", "last_login")
+    list_filter = ("is_staff", "is_superuser", "is_active")
+    search_fields = ("=id",)
+    ordering = ("id",)
+    fieldsets = (
+        (None, {"fields": ("username", "password")}),
+        ("Permissions", {"fields": ("is_active", "is_staff", "is_superuser", "groups", "user_permissions")}),
+        ("Dates", {"fields": ("last_login", "date_joined")}),
+    )
 
 
 class TopicInline(admin.TabularInline):
@@ -31,9 +55,10 @@ class TopicAdmin(admin.ModelAdmin):
 # user set their own role once), so expose it here.
 @admin.register(Settings)
 class SettingsAdmin(admin.ModelAdmin):
-    list_display = ("user", "role", "role_chosen", "questions_per_day")
+    list_display = ("user_id", "role", "role_chosen", "questions_per_day")
     list_filter = ("role",)
-    search_fields = ("user__username", "user__email")
+    search_fields = ("=user__id",)
+    exclude = ("display_name_ct", "email_lookup")
 
 
 class ClassEnrollmentInline(admin.TabularInline):
@@ -76,14 +101,14 @@ class StudentAssignmentAdmin(admin.ModelAdmin):
 @admin.register(ProblemReport)
 class ProblemReportAdmin(admin.ModelAdmin):
     list_display = (
-        "created_at", "reason", "topic", "course", "user",
+        "created_at", "reason", "topic", "course", "user_id",
         "problem_text", "solution_text", "student_answer", "resolved",
     )
     list_editable = ("resolved",)
     list_filter = ("resolved", "reason", "topic__course", "date")
     search_fields = (
         "details", "problem", "solution", "user_answer",
-        "topic__topic_name", "user__username", "user__email",
+        "topic__topic_name", "=user__id",
     )
     date_hierarchy = "created_at"
     list_select_related = ("topic__course", "user")
@@ -124,4 +149,23 @@ class ProblemReportAdmin(admin.ModelAdmin):
         return obj.user_answer or "—"
 
     def has_add_permission(self, request):
+        return False
+
+
+# The audit trail of name reveals. Read-only: rows can't be added, edited or
+# deleted here (the model refuses updates too), and a Cloud Logging copy of
+# each row sits in a locked bucket.
+@admin.register(AccessEvent)
+class AccessEventAdmin(admin.ModelAdmin):
+    list_display = ("at", "actor_kind", "actor_id", "purpose", "student_ids", "reason")
+    list_filter = ("actor_kind", "purpose")
+    date_hierarchy = "at"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
         return False

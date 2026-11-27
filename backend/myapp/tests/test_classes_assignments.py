@@ -124,9 +124,23 @@ class SetRoleTests(TestCase):
         )
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["name"], "Ada Lovelace")
+        # Stored only as ciphertext: no plain-text name on the user row.
         self.user.refresh_from_db()
-        self.assertEqual(self.user.first_name, "Ada")
-        self.assertEqual(self.user.last_name, "Lovelace")
+        self.assertEqual((self.user.first_name, self.user.last_name), ("", ""))
+        ct = bytes(Settings.objects.get(user=self.user).display_name_ct)
+        self.assertNotIn(b"Ada", ct)
+        self.assertNotIn(b"Lovelace", ct)
+
+    def test_teacher_name_saved_in_plain_text(self):
+        res = self.client.post(
+            "/settings/role/",
+            data=json.dumps({"role": "teacher", "first_name": "Ms", "last_name": "Frizzle"}),
+            content_type="application/json",
+        )
+        self.assertEqual(res.json()["name"], "Ms Frizzle")
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.get_full_name(), "Ms Frizzle")
+        self.assertIsNone(Settings.objects.get(user=self.user).display_name_ct)
 
 
 class StudentNameDisplayTests(TestCase):
@@ -160,9 +174,11 @@ class StudentNameDisplayTests(TestCase):
         self.client.force_login(self.teacher)
         roster = self.client.get(f"/classes/{cls['id']}/students/").json()
         self.assertEqual(roster["students"][0]["name"], "Grace Hopper")
+        self.assertNotIn("email", roster["students"][0])
 
         detail = self.client.get(f"/teacher/students/{self.student.id}/").json()
         self.assertEqual(detail["student"]["name"], "Grace Hopper")
+        self.assertNotIn("email", detail["student"])
         self.assertIn("upcoming", detail)
 
 

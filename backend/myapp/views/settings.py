@@ -5,6 +5,7 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_http_methods
 from django.views.decorators.csrf import csrf_exempt
 
+from .. import privacy
 from ..models import Settings
 from .common import _require_auth
 from .deck import _grow_today_deck, _client_today
@@ -23,6 +24,8 @@ def _serialize_settings(settings):
         "questions_per_day": settings.questions_per_day,
         "role": settings.role,
         "role_chosen": settings.role_chosen,
+        # What a user quotes to support instead of a name or email.
+        "support_id": settings.user_id,
     }
 
 
@@ -91,19 +94,15 @@ def set_role(request):
     settings.role_chosen = True
     settings.save(update_fields=["role", "role_chosen"])
 
-    # Students supply their own first/last name at signup (teachers only ever see
-    # a student by name, so this is the name teachers will see). Django's
-    # first_name/last_name are capped at 150 chars.
+    # Users type the name they want shown at sign-up (Google's name isn't
+    # kept). A student's name is what their teachers see, and is stored
+    # encrypted; a teacher's is what their students see, in plain text.
     first = body.get("first_name")
     last = body.get("last_name")
     if first is not None or last is not None:
-        if first is not None:
-            request.user.first_name = str(first).strip()[:150]
-        if last is not None:
-            request.user.last_name = str(last).strip()[:150]
-        request.user.save(update_fields=["first_name", "last_name"])
+        privacy.set_display_name(request.user, first, last)
 
     logger.info("User %s chose role %s", request.user.id, role)
     data = _serialize_settings(settings)
-    data["name"] = (request.user.get_full_name() or request.user.username or request.user.email)
+    data["name"] = privacy.own_name(request.user)
     return JsonResponse(data)

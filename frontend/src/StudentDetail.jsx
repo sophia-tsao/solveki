@@ -266,7 +266,7 @@ function StudentDetail({ studentId, classId = null, onOpenAssignment, onOpenClas
   }
 
   const { student, assignments, activity, benchmarks } = data;
-  const sub = [student.email, classes.map((c) => c.name).join(', ')].filter(Boolean).join(' · ');
+  const sub = [`Support ID ${student.id}`, classes.map((c) => c.name).join(', ')].filter(Boolean).join(' · ');
 
   return (
     <div className="teacher-page sd-page">

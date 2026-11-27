@@ -418,6 +418,13 @@
     box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
 }
 
+.math-problem-report-hint {
+    align-self: stretch;
+    margin: -4px 0 0;
+    font-size: 12px;
+    color: #6b7280;
+}
+
 /* Primary action of the report form. */
 .math-problem-back-report {
     color: #ffffff;

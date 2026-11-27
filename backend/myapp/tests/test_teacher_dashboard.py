@@ -149,12 +149,12 @@ class AssignmentResultsExtrasTests(TestCase):
 
         res = self.client.get(f"/assignments/{self.a.id}/results/?today={TODAY}").json()
         rows = {r["name"]: r for r in res["students"]}
-        ada = rows[self.ada.username]
+        ada = rows[f"Student {self.ada.id}"]
         self.assertEqual((ada["status"], ada["cards_answered"], ada["cards_needed"]), ("in_progress", 4, 6))
         self.assertEqual(ada["accuracy"], 50)
         self.assertEqual(ada["topics_solid"], 1)  # One: 2/2 right; Two: not solid
         self.assertEqual(ada["last_active"], TODAY.isoformat())
-        ben = rows[self.ben.username]
+        ben = rows[f"Student {self.ben.id}"]
         # Reached but nothing answered reads as not started, with the deck size as cards needed.
         self.assertEqual((ben["status"], ben["cards_needed"], ben["accuracy"]), ("not_started", 4, None))
         self.assertEqual(res["counts"]["not_started"], 1)

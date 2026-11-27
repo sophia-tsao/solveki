@@ -254,6 +254,30 @@ GOOGLE_OAUTH_CLIENT_ID = os.environ.get('GOOGLE_OAUTH_CLIENT_ID', '')
 # The E2E run sets ENABLE_TEST_LOGIN=1 in the environment.
 ENABLE_TEST_LOGIN = os.environ.get('ENABLE_TEST_LOGIN', '') == '1'
 
+# Student privacy (see "Student privacy" in DESIGN.md and myapp/privacy.py).
+#
+# IDENTITY_PEPPER keys the hashes that replace raw Google IDs and emails. In
+# production it comes from Secret Manager (exposed to Cloud Run as an env var),
+# so every read of it is a Secret Manager access. Losing it locks every user
+# out, so keep its secret versions.
+#
+# NAME_KMS_KEY is the Cloud KMS key resource name
+# (projects/…/locations/…/keyRings/…/cryptoKeys/…) that wraps the data key
+# encrypting students' names. Only the Cloud Run service account may use it.
+#
+# With DEBUG on (local dev, CI) both fall back to values derived from
+# SECRET_KEY. Without DEBUG they're required, as SECRET_KEY is.
+IDENTITY_PEPPER = os.environ.get('IDENTITY_PEPPER', '')
+NAME_KMS_KEY = os.environ.get('NAME_KMS_KEY', '')
+# Captured here because the test runner turns DEBUG off at runtime.
+ALLOW_DEV_NAME_KEY = DEBUG and not NAME_KMS_KEY
+if not IDENTITY_PEPPER:
+    if not DEBUG:
+        raise ImproperlyConfigured('IDENTITY_PEPPER must be set when DEBUG is off.')
+    IDENTITY_PEPPER = 'dev-pepper:' + SECRET_KEY
+if not NAME_KMS_KEY and not DEBUG:
+    raise ImproperlyConfigured('NAME_KMS_KEY must be set when DEBUG is off.')
+
 
 # Logging
 # https://docs.djangoproject.com/en/6.0/topics/logging/
@@ -286,6 +310,14 @@ LOGGING = {
         'myapp': {
             'handlers': ['console'],
             'level': LOG_LEVEL,
+            'propagate': False,
+        },
+        # Name-reveal audit lines (myapp/privacy.py). Always INFO, whatever
+        # LOG_LEVEL says, so the audit trail can't be dialled away. A Cloud
+        # Logging sink routes this logger to the locked-retention bucket.
+        'myapp.audit': {
+            'handlers': ['console'],
+            'level': 'INFO',
             'propagate': False,
         },
     },

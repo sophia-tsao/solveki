@@ -13,6 +13,7 @@ from google.oauth2 import id_token as google_id_token
 from google.auth.transport import requests as google_requests
 from google.auth.exceptions import GoogleAuthError
 
+from .. import privacy
 from ..models import Settings
 
 logger = logging.getLogger(__name__)
@@ -37,12 +38,37 @@ _google_request = google_requests.Request(
 def _serialize_user(user):
     settings = Settings.load(user)
     return {
+        # Also the user's Support ID: support works from this number, never
+        # from a name or email (see "Student privacy" in DESIGN.md).
         "id": user.id,
-        "email": user.email,
-        "name": (user.get_full_name() or user.username or user.email),
+        "name": privacy.own_name(user),
         "role": settings.role,
         "role_chosen": settings.role_chosen,
     }
+
+
+def _find_or_create_google_user(google_sub):
+    """Return (user, created) for a Google account, keyed by a hash of its `sub`.
+
+    Accounts made before the privacy change have the raw `sub` as their
+    username; the first login after the change rewrites it to the hash.
+    """
+    User = get_user_model()
+    key = privacy.login_key(google_sub)
+    user = User.objects.filter(username=key).first()
+    if user is not None:
+        return user, False
+    legacy = User.objects.filter(username=google_sub).first()
+    if legacy is not None:
+        legacy.username = key
+        legacy.save(update_fields=["username"])
+        return legacy, False
+    # get_or_create absorbs a race between two first logins for one account.
+    user, created = User.objects.get_or_create(username=key)
+    if created:
+        user.set_unusable_password()
+        user.save(update_fields=["password"])
+    return user, created
 
 
 @csrf_exempt
@@ -98,22 +124,21 @@ def google_login(request):
     if not email or not idinfo.get("email_verified", False):
         logger.warning("Rejected Google login: email missing or unverified")
         return JsonResponse({"error": "Google account email is not verified"}, status=401)
-
-    User = get_user_model()
-    # Use the Google subject as the stable username; fall back to email.
     google_sub = idinfo.get("sub")
-    user, created = User.objects.get_or_create(
-        username=google_sub or email,
-        defaults={
-            "email": email,
-            "first_name": idinfo.get("given_name", ""),
-            "last_name": idinfo.get("family_name", ""),
-        },
-    )
-    # Keep email/name fresh on returning users.
-    if not created and user.email != email:
-        user.email = email
-        user.save(update_fields=["email"])
+    if not google_sub:
+        logger.warning("Rejected Google login: token has no subject")
+        return JsonResponse({"error": "Invalid Google token"}, status=401)
+
+    # Keep nothing from the token but a keyed hash of the account ID and of the
+    # email (for the audited support lookup). Google's name, email and picture
+    # are dropped here; users type the name they want shown at sign-up.
+    user, created = _find_or_create_google_user(google_sub)
+    privacy.scrub_legacy_identity(user)
+    settings = Settings.load(user)
+    lookup = privacy.email_lookup_key(email)
+    if settings.email_lookup != lookup:
+        settings.email_lookup = lookup
+        settings.save(update_fields=["email_lookup"])
 
     login(request, user)
     logger.info(
@@ -142,14 +167,7 @@ def test_login(request):
     if not getattr(django_settings, "ENABLE_TEST_LOGIN", False):
         raise Http404()
     User = get_user_model()
-    user, _ = User.objects.get_or_create(
-        username="e2e-user",
-        defaults={
-            "email": "e2e@example.com",
-            "first_name": "E2E",
-            "last_name": "User",
-        },
-    )
+    user, _ = User.objects.get_or_create(username="e2e-user")
     # Reset to a clean slate: no selected topics, no deck, default settings.
     user.topic_selections.all().delete()
     user.decks.all().delete()
@@ -159,6 +177,7 @@ def test_login(request):
     # role picker. The suite tests the student app, so recreate the settings as
     # an already-chosen student (everything else at its default).
     Settings.objects.create(user=user, role=Settings.STUDENT, role_chosen=True)
+    privacy.set_display_name(user, "E2E", "User")
     login(request, user)
     logger.info("Test login for user %s (ENABLE_TEST_LOGIN is on)", user.id)
     return JsonResponse({"authenticated": True, "user": _serialize_user(user)})

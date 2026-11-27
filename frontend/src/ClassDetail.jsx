@@ -40,7 +40,7 @@ function Roster({ students, today, onOpenStudent, onRemove }) {
         <thead>
           <tr>
             {th('name', 'Name')}
-            <th>Email</th>
+            <th>Support ID</th>
             <th>Familiarity</th>
             {th('week', 'Cards (7d)', { className: 'num' })}
             {th('accuracy', 'Accuracy (7d)', { className: 'num' })}
@@ -55,7 +55,7 @@ function Roster({ students, today, onOpenStudent, onRemove }) {
               <td>
                 <button type="button" className="teacher-link" onClick={() => onOpenStudent(s.id)}>{s.name}</button>
               </td>
-              <td className="teacher-muted">{s.email}</td>
+              <td className="teacher-muted">{s.id}</td>
               <td style={{ minWidth: '140px' }}><BandBar counts={s.proficiency || {}} /></td>
               <td className="num">{s.cards_7d ?? '—'}</td>
               <td className="num">{s.accuracy_7d == null ? '—' : `${s.accuracy_7d}%`}</td>

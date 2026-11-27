@@ -9,11 +9,12 @@ const log = createLogger('role-picker');
 // a student or a teacher. The choice is locked server-side after the first set
 // (see the /settings/role/ endpoint), so this is a one-time onboarding step.
 //
-// Students are asked for their first and last name — that's the name their
-// teachers see in class rosters and student detail. Teachers keep the name
-// their Google account already provides, so they skip the name step.
+// Both roles are then asked for their first and last name. Solveki doesn't
+// keep the name from the Google account. A student's name is what their
+// teachers see (stored encrypted); a teacher's is what their students see.
 function RolePicker({ onChosen }) {
-  const [step, setStep] = useState('role'); // 'role' | 'student-name'
+  const [step, setStep] = useState('role'); // 'role' | 'name'
+  const [role, setRoleChoice] = useState(null);
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -32,17 +33,27 @@ function RolePicker({ onChosen }) {
     }
   }
 
-  function submitStudentName(e) {
+  function submitName(e) {
     e.preventDefault();
-    finish('student', { firstName: firstName.trim(), lastName: lastName.trim() });
+    finish(role, { firstName: firstName.trim(), lastName: lastName.trim() });
   }
 
-  if (step === 'student-name') {
+  function chooseRole(chosen) {
+    setError(null);
+    setRoleChoice(chosen);
+    setStep('name');
+  }
+
+  if (step === 'name') {
     return (
       <div className="role-picker">
         <h1 className="role-picker-brand">Welcome to Solveki</h1>
-        <p className="role-picker-subtitle">What's your name?</p>
-        <form className="role-picker-name-form" onSubmit={submitStudentName}>
+        <p className="role-picker-subtitle">
+          {role === 'teacher'
+            ? "What's your name? Your students will see it."
+            : "What's your name? Your teachers will see it."}
+        </p>
+        <form className="role-picker-name-form" onSubmit={submitName}>
           <label className="role-picker-field">
             <span>First name</span>
             <input
@@ -93,7 +104,7 @@ function RolePicker({ onChosen }) {
         <button
           className="role-picker-card"
           disabled={submitting}
-          onClick={() => { setError(null); setStep('student-name'); }}
+          onClick={() => chooseRole('student')}
         >
           <span className="role-picker-card-title">I'm a student</span>
           <span className="role-picker-card-desc">
@@ -104,7 +115,7 @@ function RolePicker({ onChosen }) {
         <button
           className="role-picker-card"
           disabled={submitting}
-          onClick={() => finish('teacher')}
+          onClick={() => chooseRole('teacher')}
         >
           <span className="role-picker-card-title">I'm a teacher</span>
           <span className="role-picker-card-desc">

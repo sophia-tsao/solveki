@@ -36,9 +36,102 @@ The database is SQLite in local development and Postgres in production (see
 
 ### Authentication
 
-Google ID tokens are verified server-side
-(`google.oauth2.id_token.verify_oauth2_token`) and mapped to a Django session
-login. The SPA sends the session cookie cross-origin, so
+Sign-in is **"Sign in with Google"** (Google Identity Services, GIS), which is
+OpenID Connect *authentication*, not an OAuth grant of API access. Google tells
+Solveki once who the user is. It gives Solveki no token for asking Google about
+the user later, and Solveki never calls Google on the user's behalf.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Solveki page (SPA)
+    participant F as Browser<br/>(FedCM dialog)
+    participant G as Google<br/>(accounts.google.com)
+    participant S as Solveki API<br/>(Cloud Run)
+    B->>G: Load GIS script
+    B->>F: User clicks "Continue with Google"<br/>GIS asks the browser for a credential
+    F->>G: Fetch FedCM config and Solveki's client metadata<br/>(no cookies)
+    F->>G: Fetch account list<br/>(Google cookies, no Solveki origin)
+    G-->>F: Google accounts signed in to this browser
+    Note over F: Browser shows the account picker<br/>User picks an account<br/>First time: "share name, email, picture with Solveki?"
+    F->>G: Request ID token<br/>(Google cookies, chosen account, client ID, Solveki origin)
+    G-->>F: ID token (JWT signed by Google)
+    F-->>B: ID token, passed to the GIS callback as credential
+    B->>S: POST /auth/google/ {credential: ID token}
+    S->>G: GET Google's public signing certs<br/>(cached, carry no user data)
+    G-->>S: Public keys
+    Note over S: Verify signature, aud, iss, exp<br/>Find or create user, log in
+    S-->>B: Set-Cookie: sessionid (HttpOnly)
+    B->>S: Later API calls carry only the session cookie
+```
+
+- **Steps 2–6: choosing the Google account.** The user picks their account
+  here, in a dialog the **browser** draws, not on a Google page or in a pop-up
+  (FedCM is the browser's Federated Credential Management API). The browser
+  fills the dialog from Google:
+  - It fetches Google's FedCM config and Solveki's client metadata (the name
+    and privacy-policy link shown in the dialog) without cookies, so Google
+    can't tell which user is looking.
+  - It fetches the list of Google accounts signed in to this browser *with*
+    Google's cookies, but without saying which site is asking.
+  - Google learns that this user is signing in to Solveki only at step 6, after
+    they pick an account.
+
+  The first time someone signs in, the dialog also asks them to agree to share
+  their name, email address and profile picture with Solveki. Returning users
+  just pick an account and continue. A user who isn't signed in to Google in
+  this browser gets Google's normal sign-in page first, and then the flow
+  continues. Solveki never sees the Google password or cookies, only the ID
+  token at the end.
+- **Steps 7–8: what Google hands the browser.** A *credential*: a Google-signed
+  JWT (the ID token) whose audience is Solveki's OAuth client ID. Its claims are
+  `iss`, `aud`/`azp` (our client ID), `sub` (Google's permanent account ID),
+  `email`, `email_verified`, `name`, `given_name`, `family_name`, `picture`,
+  `hd` (Workspace domain, if any), `iat`, `exp` (about 1 hour later), and `jti`.
+  These are the "name, email address, and profile picture" on Google's consent
+  prompt. GIS gives no way to ask for fewer of them.
+- **Steps 9–11: what Solveki does with it.** `google_login` checks the signature,
+  audience, issuer and expiry
+  (`google.oauth2.id_token.verify_oauth2_token`, 10 s clock skew) and rejects
+  unverified emails. It then finds or creates the Django `User` whose
+  `username` is a keyed hash of `sub` (`privacy.login_key`), and stores a keyed
+  hash of the email for the audited support lookup. Nothing else from the token
+  is kept: no email, name or picture. Users type their own display name at
+  sign-up (see [Student privacy](#student-privacy)). Before that change, which
+  is not yet deployed, `username` was the raw `sub`, and the email and Google
+  name were copied onto the `User`. The token itself is **not stored or logged**; it's dropped once the request
+  ends. Steps 10–11 fetch Google's public keys only, and that response is
+  cached (`cachecontrol`), so Google learns nothing about the user from it.
+- **Step 12: what Solveki keeps.** A normal Django session: a random
+  `session_key` in the `django_session` table, mapped to the user ID and sent
+  to the browser as the `sessionid` cookie.
+- **No Google access or refresh token exists.** Solveki never runs the OAuth
+  authorization-code flow and has no client secret in use. It therefore can't
+  call any Google API (People, Gmail, Drive, ...) as the user, and can't re-fetch
+  a user's name or email after sign-in.
+
+**What the service admin could do with these credentials.** There is no stored
+Google token for an admin to use. The ID token is only good for logging in to
+Solveki, and only until it expires about an hour later. Anyone who captured one
+(say, from a request body) could replay it to `/auth/google/` in that window,
+so request bodies must never be logged. What actually reveals student data
+today is not a Google token but:
+
+1. **The database.** `auth_user` holds every student's email and real name in
+   plain text, readable from the Neon console, a `DATABASE_URL` connection, any
+   Neon branch or point-in-time restore, and the Django admin (`User`,
+   `Settings` and `ProblemReport` are all searchable by email).
+2. **Live sessions.** `django_session.session_key` is stored in plain text, so
+   anyone who can read that table can set the cookie and act as any signed-in
+   user, teachers included. That lets them see every name a teacher sees.
+3. **`SECRET_KEY`** (a Cloud Run env var). With database-backed sessions it
+   can't forge a login by itself, but it signs every other signed value, and
+   it would forge sessions outright if they moved to signed cookies.
+
+None of these reads leaves a trail inside Solveki. See [Student
+privacy](#student-privacy) for the approved design that closes these gaps.
+
+The SPA sends the session cookie cross-origin, so
 `CORS_ALLOW_CREDENTIALS = True`; the allowed origins and cookie flags are
 environment-driven — the Vite dev origin (`http://localhost:5173`) with `Lax`
 cookies locally, the Vercel origin with `SameSite=None; Secure` cookies in
@@ -113,6 +206,16 @@ models (detailed in [Roles, classes, and assignments](#roles-classes-and-assignm
   selected topics in each proficiency band (`new`/`learning`/`familiar`/
   `proficient`), captured daily so the teacher's familiarity-over-time charts have
   history to draw.
+
+Student privacy adds three more (see [Student privacy](#student-privacy)):
+
+- **Settings** gains `display_name_ct`, the student's name as AES-GCM
+  ciphertext, and `email_lookup`, a keyed hash of their email.
+- **WrappedKey** — the name-encryption data key, stored only wrapped by Cloud
+  KMS.
+- **AccessEvent** — append-only record of each time someone sees another
+  user's name: a teacher viewing their students, or an admin's break-glass
+  reveal.
 
 ### Endpoints (`backend/myapp/urls.py`)
 
@@ -446,8 +549,10 @@ Every user has a role on their `Settings` row, chosen once at first sign-in
 role already marked `role_chosen`, so the choice can't be escalated later; the
 frontend's role picker just makes the choice. `_require_teacher` gates every
 teacher-only endpoint (401 anonymous → 403 non-teacher), and the SPA restricts
-navigation to the pages of the current role. Students supply a first/last name at
-sign-up (the name teachers see); it's stored on the Django user.
+navigation to the pages of the current role. Both roles type a first/last name at
+sign-up. A student's (the name teachers see) is stored encrypted in
+`Settings.display_name_ct`; a teacher's (the name students see) stays on the
+Django user. See [Student privacy](#student-privacy).
 
 ### Classes
 
@@ -597,6 +702,315 @@ days reach `WEEKLY_GOAL_DAYS` (3) times their daily card setting.
 Proficiency bands follow `TopicReview.interval`: `<= 1` → New, `< 6` → Learning,
 `< 21` → Familiar, else → Proficient.
 
+## Student privacy
+
+> **Status: approved 2026-11-15. Application code written, not yet deployed.**
+> See [Implementation status](#implementation-status) for what's built and
+> what's left. Until the [rollout](#rollout) is done, production still behaves
+> as described in [Authentication](#authentication). The school-facing summary
+> is [docs/student-privacy-for-schools.md](docs/student-privacy-for-schools.md).
+> Keep both documents' "in place / planned" status in step as items ship.
+
+**Goal.** A student's identity (real name, email, Google account) should be
+visible only to the student and to the teachers of classes they joined. The
+service admin, meaning whoever holds the GCP project, the Neon database and the
+Django admin, should find it **hard to get that identity, and impossible to get
+it without leaving a record**. Practice data (answers, timings, SM-2 state)
+stays tied to an internal user ID and is pseudonymous rather than anonymous.
+That's acceptable once it can't be joined to a name without a logged step.
+
+**What this can't promise.** An admin who can deploy code can ship a build
+that copies names as they are decrypted. No server-side design prevents that.
+What this design does is make every such route a recorded GCP action: a
+deploy, an IAM grant, a secret access or a key use. Each lands in Cloud Audit
+Logs, which the admin can't edit or delete.
+
+### Can Google do the name lookup at runtime?
+
+No. Storing only Google's `sub` and asking Google for the name whenever a
+teacher opens a roster doesn't work, for two reasons:
+
+- Solveki holds no Google token (see [Authentication](#authentication)). To
+  look up a profile later it would need the OAuth code flow with offline access,
+  plus a **refresh token** stored per user. That token is exactly the credential
+  an admin *could* use: together with the client secret, it fetches the user's
+  profile from anywhere, and Solveki would never see it happen. The change would
+  make privacy worse.
+- Even with such a token, Google's profile APIs return the *signed-in user's
+  own* profile. There's no consumer API that lets a teacher's session resolve
+  another person's `sub` to a name. (The Workspace Directory API can, but only
+  for a domain admin inside one school's Workspace.)
+
+So the name has to come from the student, live on Solveki's side, and be
+protected there. The mapping "user ID → name" still happens only at runtime,
+for an authorized viewer. The difference is that the server holds an
+**encrypted** copy instead of asking Google.
+
+### Proposed design
+
+**1. Pseudonymous identity, no email.**
+
+- **`user_id` is not a hash.** It's Django's auto-increment `User.id`, today and
+  under this proposal. Every table's foreign key and every log line use it, and
+  on its own it says nothing about who the user is. The value that changes is
+  `User.username`, the field login uses to find the account.
+- The login key is derived from Google's `sub`, not from the email. Emails can
+  change, and an unkeyed hash of an email is easy to reverse: hash each address
+  on a class list and look for matches.
+- `User.username` becomes `"g_" + HMAC-SHA256(IDENTITY_PEPPER, "google-sub:" + sub)` (hex).
+  Google's `sub` is the same in every app the student signs in to, so storing it
+  raw would let anyone link the student's records across services. The HMAC
+  can't be reversed or linked without the pepper. The pepper is held in
+  **Secret Manager**, not in an env var or `.env`.
+- `google_login` still checks the token and `email_verified`, but saves none of
+  `email`, `name`, `given_name`, `family_name` or `picture`. `User.email`,
+  `first_name` and `last_name` stay blank for every account.
+- Never log a token, a request body, a name, or an email. Logs keep using
+  `user.id`, as they already do. A unit test should check that the auth and
+  teacher views' log records contain no email or name.
+- Losing the pepper locks every user out, because `sub` isn't kept and the
+  username can't be recomputed. Back it up as a second secret version. Rotating
+  it is lazy: on login, compute the HMAC with both the old and new pepper, then
+  rewrite the username.
+
+**2. Display name: typed by the student, encrypted at rest.**
+
+- At sign-up the student types the name their teacher knows them by, as they
+  already do on the role step. Google's name is no longer used to fill it in.
+- The name is stored only as ciphertext in a new `Settings.display_name_ct`
+  (binary) field. It's sealed with AES-GCM using a **data key** (DEK) that is
+  itself encrypted ("wrapped") by a **Cloud KMS** key.
+- Only the Cloud Run **service account** has `cloudkms.cryptoKeyDecrypter` on
+  that KMS key. The admin's own Google account does not. At startup the
+  container asks KMS to unwrap the DEK and keeps the result in memory only.
+- What that buys:
+  - Neon console reads, `pg_dump` files, Neon branches and point-in-time
+    restores, and the Django admin all show ciphertext.
+  - Getting plaintext takes either running code as the service account (a
+    deploy) or granting yourself decrypt rights (an IAM change). Both are
+    *Admin Activity* audit-log entries, which are always on and can't be
+    disabled.
+  - Turn on *Data Access* audit logs for Cloud KMS and Secret Manager as well,
+    so every unwrap and every pepper read is recorded.
+- **What stops the admin from reading the KMS key itself.** Cloud KMS keys
+  can't be exported. The key material never leaves Google's KMS service, and no
+  account, including the project Owner, can download or view it. The only thing
+  anyone can do with the key is ask KMS to encrypt or decrypt, and that needs
+  IAM permission. What remains is the admin *using* the key, not reading it.
+  The admin can use it in four ways, each of which leaves a record:
+
+  | Admin route | What records it |
+  | --- | --- |
+  | Grant themselves `cryptoKeyDecrypter` | IAM change, Admin Activity log (always on, kept 400 days in the `_Required` bucket, which can't be deleted) |
+  | Act as the service account (`actAs`, token creation) | IAM grant in the Admin Activity log. Token use in the IAM Credentials Data Access log |
+  | Deploy code that leaks the in-memory data key or the decrypted names | Cloud Run deploy, Admin Activity log |
+  | Turn off Data Access logging to hide decrypts | Audit-config change, Admin Activity log |
+
+  The project Owner holds every one of these permissions. So in a one-person
+  project the technical barrier is "every route is logged", not "impossible".
+  Two steps make it stronger:
+  - **Separate the duties.** Put the KMS key in a second GCP project owned by
+    someone else, such as a co-maintainer, the school or a trusted adviser.
+    Grant decrypt only to Solveki's service account. The Solveki admin then has
+    no IAM rights on the key project at all, and changing that needs the other
+    owner.
+  - **Alert, don't just log.** Add log-based alerts on any IAM change to the key
+    or the service account, any audit-config change, any deploy, and any admin
+    `AccessEvent`. Send them to an address the admin doesn't control alone.
+- Teacher display names, which students see on their class list, may stay in
+  plain text. A teacher's name is in effect public to their class. Teachers
+  still store no email.
+
+**3. Decrypt in one place, for authorized viewers only.**
+
+- One helper does all decryption:
+  `reveal_names(viewer, student_ids, purpose) -> {id: name}` (a new
+  `views/identity.py`). It decrypts a name only when one of these holds:
+  - the viewer is that student;
+  - the viewer teaches a class the student is enrolled in (the same check
+    `student_detail` and `_get_owned_class` already run).
+- Every teacher view that shows a name today (`class_students`,
+  `class_progress`, `assignment_results`, `overview_summary`, `student_detail`,
+  `_display_name`) calls this helper instead of reading `user.get_full_name()`.
+  JSON payloads drop the `email` field, and the email columns in
+  `ClassDetail.jsx` and `StudentDetail.jsx` are removed.
+- Teachers keep everything they need to find who needs help (the needs-help
+  list, overdue work, band grids, student detail), because names are decrypted
+  per request for them.
+- Two students with the same name in one class can be told apart: teachers get
+  an optional per-enrollment **note**, such as "period 3" or a last initial,
+  encrypted the same way.
+
+**4. An audit trail for every reveal.**
+
+- A new append-only `AccessEvent` model records each reveal, one row per
+  request rather than one per name: `at`, `actor_id`, `actor_kind`
+  (`self` / `teacher` / `admin`), `purpose` (such as `class_roster` or
+  `student_detail`), `student_ids`, `request_path`.
+- Each row is also written to Cloud Logging, routed to a log bucket with a
+  **locked retention policy**. Locked buckets can't be deleted or shortened, so
+  an admin who edits or wipes the `AccessEvent` table in Neon still leaves the
+  Cloud Logging copy intact.
+- Teacher reveals are routine and recorded at low cost. The trail exists mainly
+  for the admin path.
+
+**5. A break-glass path for the admin.** When an admin truly needs a student's
+name (a parent's request, a safety issue, an account-deletion dispute):
+
+- They run a Cloud Run **job**, `manage.py reveal_student <user_id> --reason
+  "<ticket/explanation>"`, using the service account. They don't decrypt
+  locally.
+- The command refuses to run without a reason. It writes an `AccessEvent`
+  with `actor_kind = admin` and the reason, and prints only the one name asked
+  for.
+- The job execution itself also shows up in GCP audit logs.
+- The Django admin gets a custom `UserAdmin` and updated `SettingsAdmin` and
+  `ProblemReportAdmin` that display IDs and roles only and drop email search.
+  The admin site never decrypts.
+
+**Finding the `user_id` for an issue reported offline.** With no email or name
+stored, an admin can't search by either. Use these routes, in order:
+
+1. **The student quotes their Support ID.** The Settings page shows
+   `Support ID: <user.id>`. It's also shown next to each student in the
+   teacher's roster and student detail. A student who can still sign in, or
+   their teacher, reads it out, and the admin works from that ID. No reveal
+   happens and nothing personal changes hands.
+2. **In-app reports carry the ID already.** `ProblemReport` rows hold `user_id`,
+   so "Report issue" needs no lookup.
+3. **Teacher view of the student.** For a student who can't sign in, their
+   teacher finds them by name (an ordinary teacher reveal) and passes on the
+   Support ID.
+4. **Audited lookup by email, as a last resort.** Store
+   `Settings.email_lookup = HMAC-SHA256(IDENTITY_PEPPER, "email:" + lowercased email)`,
+   recomputed on each login because emails can change. Without the pepper,
+   which sits in Secret Manager and only the service account can read, the
+   column can't be searched. The admin runs a Cloud Run job,
+   `manage.py find_user --email <address> --reason "<ticket>"`. It prints the
+   matching `user_id`, or nothing, and writes an admin `AccessEvent` with the
+   reason.
+
+   Even a successful lookup shows only that this email has an account. The
+   name still needs `reveal_student`, which is a second audited step. This
+   lookup is optional. Leave it out and route 4 doesn't exist, at the cost of
+   a student who can't sign in and has no teacher being impossible to find.
+
+**6. Close the session-hijack gap.** Because `django_session.session_key` is
+stored in plain text, a database read is enough to act as a teacher. Two
+options:
+
+- **(a, recommended)** Use the `signed_cookies` session engine with a short
+  `SESSION_COOKIE_AGE` (say 7 days) and keep `SECRET_KEY` in Secret Manager.
+  Forging a login then requires a Secret Manager read, which is audited,
+  rather than a database read, which isn't. The cost: logout can't revoke a
+  copied cookie before it expires.
+- **(b)** Keep database sessions behind a small custom backend that stores
+  `sha256(session_key)`, so the table never holds a usable key.
+
+Even when an admin does get into a teacher's account, every name they view
+still creates teacher-labelled `AccessEvent` rows. Logging `iat` and the
+client IP hash alongside makes an unusual session easy to spot.
+
+**7. Other personal data to tidy up.**
+
+- `ProblemReport.details` and `AnswerRecord`/`ProblemReport.user_answer` are
+  free text a student could put their name in. Show a "don't include personal
+  info" hint under the report box, and treat these fields as pseudonymous
+  rather than anonymous.
+- `RequestLoggingMiddleware` logs `get_full_path()`. The query strings in use
+  (`today`, `assignment`, `month`) contain nothing personal; keep it that way,
+  and never put an email or name in a URL.
+
+### Rollout
+
+1. Create the infrastructure and point Cloud Run at it:
+   - a Cloud KMS key, granting `roles/cloudkms.cryptoKeyEncrypterDecrypter` to
+     the Cloud Run service account only. Set its resource name as the
+     `NAME_KMS_KEY` env var. There's no data key to create: the service
+     generates one on first use and stores it only in wrapped form;
+   - Secret Manager secrets for `IDENTITY_PEPPER` (random, 32+ bytes) and
+     `SECRET_KEY`, exposed to the service as env vars;
+   - Data Access audit logs for KMS and Secret Manager;
+   - the locked log bucket, with a sink for `logName` ending in `myapp.audit`
+     lines. The audit logger writes to stdout, so match on the text
+     `"event": "name_reveal"`.
+
+   The new code refuses to start without `DEBUG` unless both env vars are set,
+   so this step has to come first.
+2. Ship the code with both read paths: the helper decrypts `display_name_ct`
+   when it's set and otherwise falls back to the old plain-text name.
+3. Run a migration job (a Cloud Run job, as the service account) that:
+   - encrypts each user's current first and last name into `display_name_ct`;
+   - rewrites `username` from raw `sub` to its HMAC (e2e and seeded test users
+     are skipped);
+   - fills `email_lookup` from the current email, if the audited email lookup
+     is adopted;
+   - blanks `email`, `first_name` and `last_name`.
+4. Remove the fallback and the `email` fields from the API and UI. Update
+   `seed_demo_sm2` and the seed scripts to write encrypted names.
+5. **Purge the old plain-text copies.** Delete Neon branches made before the
+   migration and let the point-in-time-restore window pass, or shorten it.
+   Delete any local `pg_dump` files. Until then, the old names can still be
+   restored from history.
+
+### Implementation status
+
+Built on the `student-privacy` branch (not yet deployed):
+
+- **`myapp/privacy.py`** holds all of it:
+  - `login_key` and `email_lookup_key`: HMACs under `IDENTITY_PEPPER`, kept
+    apart by labels (`google-sub:` / `email:`). The doc's separate
+    `LOOKUP_PEPPER` turned out unnecessary;
+  - AES-GCM `encrypt_name` / `decrypt_name`, bound to the user's ID;
+  - the KMS-wrapped data key, created in-service and stored in `WrappedKey`.
+    It's unwrapped over Cloud KMS's REST API with `google-auth`, so there's no
+    new SDK;
+  - `reveal_names`, `reveal_for_admin`, `scrub_legacy_identity`;
+  - `record_access`, which writes the `AccessEvent` row and the `myapp.audit`
+    log line.
+- **Login.** `google_login` stores nothing from the token except the two hashes.
+  On first login after the change it rewrites a legacy raw-`sub` username and
+  scrubs the stored email and plain-text name.
+- **Sign-up.** Both roles now type their name on the role step, because
+  Google's name is no longer kept. A student's name is stored encrypted, a
+  teacher's in plain text.
+- **Teacher views.** Every name goes through `reveal_names`, and `email` is
+  gone from every payload.
+- **Support ID.** The roster and student detail show the Support ID, and the
+  Settings page shows the user's own.
+- **Audit scope.** A user seeing their own name isn't audited, because nobody
+  else's data is involved.
+- **Django admin.** The User, Settings and ProblemReport admins show IDs only
+  and search by `=id`. The `AccessEvent` admin is read-only.
+- **Commands.** `reveal_student`, `find_user` and `privacy_migrate`.
+- **Report box.** It now asks students not to include personal information.
+
+Still to do:
+
+- [Rollout](#rollout) steps 1, 3 and 5: infrastructure, the migration job,
+  and the purge of Neon history;
+- section 6 (sessions);
+- the log-based alerts and the separate key project from section 2;
+- removing the plain-text fallback for students (rollout step 4) once the
+  migration has run.
+
+### A stronger option for later: teacher-held keys
+
+To keep names away from the server entirely, the teacher's browser would
+create a key pair for each class and keep the private key in IndexedDB, with a
+passphrase-protected backup stored on the server. A joining student's browser
+encrypts their name to the class's public key, and only the teacher's browser
+can decrypt it. The service would then hold nothing it can read. Shipping a
+malicious frontend build would remain an attack, though a Vercel deploy is also
+logged. The costs:
+
+- a teacher on a new device needs the passphrase;
+- a lost key means students re-enter their names;
+- adding a co-teacher means re-wrapping the class key;
+- the server can no longer sort or search by name.
+
+This is worth doing only if the KMS design above proves too weak in practice.
+
 ## Frontend (React 19 + Vite 8)
 
 Located at `frontend/` (top-level, a sibling of `backend/`). Uses KaTeX for
@@ -656,15 +1070,19 @@ run it.
 The app runs entirely on free tiers, split across three services chosen so that
 nothing has to stay always-on:
 
-```
-   Browser
-      │
-      ▼
-┌──────────────┐   HTTPS + cookies    ┌──────────────────┐   TLS    ┌──────────────┐
-│  Frontend    │ ───────────────────► │  Backend         │ ───────► │  Database    │
-│  (Vercel)    │                      │  (Cloud Run)     │          │  (Neon PG)   │
-│  Vite SPA    │ ◄─────────────────── │  Django+Gunicorn │ ◄─────── │  Postgres    │
-└──────────────┘                      └──────────────────┘          └──────────────┘
+```mermaid
+flowchart LR
+    U([Browser])
+    FE["Frontend (Vercel)<br/>Vite SPA, static assets on CDN"]
+    BE["Backend (Cloud Run)<br/>Django + Gunicorn"]
+    DB[("Database (Neon)<br/>Postgres")]
+    G["Google Identity Services"]
+
+    U -- "loads SPA (HTTPS)" --> FE
+    U -- "JSON API calls<br/>(HTTPS + session cookie)" --> BE
+    U -- "Sign in with Google" --> G
+    BE -- "TLS" --> DB
+    BE -. "fetches public signing certs" .-> G
 ```
 
 - **Frontend → Vercel.** The Vite SPA builds to static assets (`npm run build`
