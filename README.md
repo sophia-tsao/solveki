@@ -37,9 +37,12 @@ counters that filter each student's completion, accuracy and proficiency on
 the assigned topics, and a per-student view of their SM-2 progress, assignment
 history and how they compare with their class.
 
-Problems are produced by [mathgenerator](https://github.com/lukew3/mathgenerator),
-a library of parameterized math-problem generators (a pip dependency), plus a
-handful of first-party generators under `backend/myapp/generators/`.
+Problems are produced by Solveki's own generators under
+`backend/myapp/generators/`: one per topic, each returning a problem, an answer
+a student can type, and a step-by-step solution shown after two missed attempts.
+They started from (and still override, by name) the
+[mathgenerator](https://github.com/lukew3/mathgenerator) library, which remains
+a pip dependency as a fallback.
 
 ## Repository structure
 
