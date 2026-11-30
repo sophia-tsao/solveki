@@ -1,0 +1,215 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#343a40"/>
+    </marker>
+    <marker id="ahBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#4263eb"/>
+    </marker>
+    <marker id="ahAmber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#e8590c"/>
+    </marker>
+    <style>
+      .grp   { fill: #ffffff; stroke-width: 2.5; }
+      .sub   { fill: #f8f9fa; stroke: #adb5bd; stroke-width: 2; }
+      .ext   { fill: #f1f3f5; stroke: #868e96; stroke-width: 2; }
+      .app   { fill: #e7f0ff; stroke: #4263eb; stroke-width: 2; }
+      .data  { fill: #fff4e6; stroke: #e8590c; stroke-width: 2; }
+      .gt    { font-size: 23px; font-weight: 700; text-anchor: middle; }
+      .bt    { font-size: 21px; font-weight: 700; text-anchor: middle; }
+      .bd    { font-size: 18px; text-anchor: middle; }
+      .sm    { font-size: 16px; text-anchor: middle; }
+      .lbl   { font-size: 16px; font-weight: 600; text-anchor: middle; fill: #343a40; }
+      .cExt  { fill: #212529; }
+      .cApp  { fill: #1c2b6b; }
+      .cData { fill: #5c2b00; }
+      .arrow { stroke: #343a40; stroke-width: 2.5; fill: none; }
+      .dash  { stroke-dasharray: 7 5; }
+    </style>
+  </defs>
+
+  <rect width="1600" height="900" fill="#ffffff"/>
+
+  <!-- Title -->
+  <text x="20" y="56" font-size="36" font-weight="800" fill="#1c2b6b">Solveki · System Architecture</text>
+  <text x="1580" y="54" font-size="20" text-anchor="end" fill="#495057">React SPA on Vercel  ·  Django JSON API on Cloud Run  ·  Neon Postgres</text>
+
+  <!-- ===== Column 1: External services ===== -->
+  <rect class="grp" x="20" y="90" width="260" height="740" rx="14" stroke="#adb5bd"/>
+  <text class="gt cExt" x="150" y="126">External services</text>
+
+  <rect class="ext" x="35" y="145" width="230" height="210" rx="10"/>
+  <text class="bt cExt" x="150" y="215">Google Identity</text>
+  <text class="bt cExt" x="150" y="241">Services</text>
+  <text class="bd cExt" x="150" y="280">Sign in with Google</text>
+  <text class="sm cExt" x="150" y="310">issues the ID token</text>
+
+  <rect class="ext" x="35" y="377" width="230" height="210" rx="10"/>
+  <text class="bt cExt" x="150" y="460">Vercel</text>
+  <text class="bd cExt" x="150" y="497">static SPA build</text>
+  <text class="sm cExt" x="150" y="527">served from the CDN</text>
+
+  <rect class="ext" x="35" y="609" width="230" height="206" rx="10"/>
+  <text class="bt cExt" x="150" y="680">Khan Academy</text>
+  <text class="bt cExt" x="150" y="706">/ YouTube</text>
+  <text class="bd cExt" x="150" y="745">lesson videos</text>
+  <text class="sm cExt" x="150" y="775">linked from each topic</text>
+
+  <!-- External -> SPA arrows -->
+  <line class="arrow" x1="265" y1="250" x2="358" y2="250" marker-end="url(#ah)"/>
+  <text class="lbl" x="312" y="222">ID</text><text class="lbl" x="312" y="240">token</text>
+  <line class="arrow" x1="265" y1="482" x2="358" y2="482" marker-end="url(#ah)"/>
+  <text class="lbl" x="312" y="454">serves</text><text class="lbl" x="312" y="472">app</text>
+  <line class="arrow dash" x1="265" y1="712" x2="358" y2="712" marker-end="url(#ah)"/>
+  <text class="lbl" x="312" y="684">video</text><text class="lbl" x="312" y="702">links</text>
+
+  <!-- ===== Column 2: Browser SPA ===== -->
+  <rect class="grp" x="360" y="90" width="260" height="740" rx="14" stroke="#4263eb"/>
+  <text class="sm cApp" x="490" y="122" font-weight="600">BROWSER</text>
+  <text class="gt cApp" x="490" y="152">React 19 SPA</text>
+
+  <rect class="app" x="375" y="172" width="230" height="212" rx="10"/>
+  <text class="bt cApp" x="490" y="205">Student pages</text>
+  <text class="bd cApp" x="490" y="241">daily practice deck</text>
+  <text class="bd cApp" x="490" y="275">dashboard · progress</text>
+  <text class="bd cApp" x="490" y="309">diagnostic onboarding</text>
+  <text class="bd cApp" x="490" y="343">classes · assignments</text>
+
+  <rect class="app" x="375" y="400" width="230" height="212" rx="10"/>
+  <text class="bt cApp" x="490" y="433">Teacher pages</text>
+  <text class="bd cApp" x="490" y="469">classes · rosters</text>
+  <text class="bd cApp" x="490" y="503">assignment builder</text>
+  <text class="bd cApp" x="490" y="537">class overview</text>
+  <text class="bd cApp" x="490" y="571">insights · charts</text>
+
+  <rect class="app" x="375" y="628" width="230" height="187" rx="10"/>
+  <text class="bt cApp" x="490" y="661">Shared</text>
+  <text class="bd cApp" x="490" y="697">KaTeX math rendering</text>
+  <text class="bd cApp" x="490" y="731">typed answer box</text>
+  <text class="bd cApp" x="490" y="765">step-by-step solutions</text>
+  <text class="bd cApp" x="490" y="799">sign-in · settings</text>
+
+  <!-- SPA -> Cloud Run (main request path) -->
+  <line x1="605" y1="180" x2="732" y2="180" stroke="#4263eb" stroke-width="7" marker-end="url(#ahBlue)"/>
+  <text class="lbl" x="670" y="214">JSON</text>
+  <text class="lbl" x="670" y="234">+ session</text>
+  <text class="lbl" x="670" y="254">cookie</text>
+
+  <!-- ===== Column 3: Cloud Run / Django ===== -->
+  <rect class="grp" x="720" y="90" width="560" height="740" rx="14" stroke="#4263eb"/>
+  <text class="gt cApp" x="1000" y="126">Cloud Run · Django 6 API</text>
+
+  <rect class="app" x="740" y="145" width="520" height="70" rx="10"/>
+  <text class="bt cApp" x="1000" y="174">Middleware</text>
+  <text class="bd cApp" x="1000" y="200">CORS · sessions · CSRF · request log</text>
+
+  <!-- Views -->
+  <rect class="sub" x="740" y="245" width="245" height="570" rx="12"/>
+  <text class="bt" x="862" y="276" fill="#343a40">Views · JSON API</text>
+
+  <rect class="app" x="755" y="292" width="215" height="118" rx="10"/>
+  <text class="bt cApp" x="862" y="330">Student</text>
+  <text class="bd cApp" x="862" y="360">deck · dashboard</text>
+  <text class="bd cApp" x="862" y="386">courses · diagnostic</text>
+
+  <rect class="app" x="755" y="423" width="215" height="118" rx="10"/>
+  <text class="bt cApp" x="862" y="461">Teacher</text>
+  <text class="bd cApp" x="862" y="491">classes · assignments</text>
+  <text class="bd cApp" x="862" y="517">overview · insights</text>
+
+  <rect class="app" x="755" y="554" width="215" height="118" rx="10"/>
+  <text class="bt cApp" x="862" y="592">Account</text>
+  <text class="bd cApp" x="862" y="622">Google auth · role</text>
+  <text class="bd cApp" x="862" y="648">settings</text>
+
+  <rect class="app" x="755" y="685" width="215" height="118" rx="10"/>
+  <text class="bt cApp" x="862" y="723">Django admin</text>
+  <text class="bd cApp" x="862" y="753">built-in UI for</text>
+  <text class="bd cApp" x="862" y="779">staff data editing</text>
+
+  <!-- ORM -->
+  <rect class="app" x="1015" y="245" width="245" height="80" rx="10"/>
+  <text class="bt cApp" x="1137" y="279">Django ORM</text>
+  <text class="bd cApp" x="1137" y="305">models.py</text>
+
+  <!-- Domain modules -->
+  <rect class="sub" x="1015" y="345" width="245" height="470" rx="12"/>
+  <text class="bt" x="1137" y="376" fill="#343a40">Domain modules</text>
+  <text class="sm" x="1137" y="398" fill="#495057" font-style="italic">pure code · no DB or clock</text>
+
+  <rect class="app" x="1030" y="410" width="215" height="72" rx="10"/>
+  <text class="bt cApp" x="1137" y="440">generators/</text>
+  <text class="bd cApp" x="1137" y="467">problems + steps</text>
+
+  <rect class="app" x="1030" y="490" width="215" height="72" rx="10"/>
+  <text class="bt cApp" x="1137" y="520">answers.py</text>
+  <text class="bd cApp" x="1137" y="547">answer matching</text>
+
+  <rect class="app" x="1030" y="570" width="215" height="72" rx="10"/>
+  <text class="bt cApp" x="1137" y="600">srs.py</text>
+  <text class="bd cApp" x="1137" y="627">SM-2 scheduling</text>
+
+  <rect class="app" x="1030" y="650" width="215" height="72" rx="10"/>
+  <text class="bt cApp" x="1137" y="680">practice.py</text>
+  <text class="bd cApp" x="1137" y="707">deck sizing</text>
+
+  <rect class="app" x="1030" y="730" width="215" height="72" rx="10"/>
+  <text class="bt cApp" x="1137" y="760">privacy.py</text>
+  <text class="sm cApp" x="1137" y="786">hashed IDs · sealed names</text>
+
+  <!-- Internal arrows -->
+  <line class="arrow" x1="862" y1="215" x2="862" y2="243" marker-end="url(#ah)"/>
+  <line class="arrow" x1="985" y1="285" x2="1013" y2="285" marker-end="url(#ah)"/>
+  <line class="arrow" x1="985" y1="600" x2="1013" y2="600" marker-end="url(#ah)"/>
+
+  <!-- ===== Column 4: Data & secrets ===== -->
+  <rect class="grp" x="1360" y="90" width="220" height="740" rx="14" stroke="#e8590c"/>
+  <text class="gt cData" x="1470" y="126">Data &amp; secrets</text>
+
+  <!-- Neon cylinder -->
+  <path class="data" d="M1385,175 v130 a85,22 0 0 0 170,0 v-130"/>
+  <ellipse class="data" cx="1470" cy="175" rx="85" ry="22"/>
+  <text class="bt cData" x="1470" y="248">Neon</text>
+  <text class="bt cData" x="1470" y="274">Postgres</text>
+  <text class="sm cData" x="1470" y="304">all app data</text>
+
+  <rect class="data" x="1375" y="365" width="190" height="136" rx="10"/>
+  <text class="bt cData" x="1470" y="420">Secret Manager</text>
+  <text class="bd cData" x="1470" y="452">identity pepper</text>
+
+  <rect class="data" x="1375" y="522" width="190" height="136" rx="10"/>
+  <text class="bt cData" x="1470" y="577">Cloud KMS</text>
+  <text class="bd cData" x="1470" y="609">name data key</text>
+
+  <rect class="data" x="1375" y="679" width="190" height="136" rx="10"/>
+  <text class="bt cData" x="1470" y="734">Cloud Logging</text>
+  <text class="bd cData" x="1470" y="766">name-reveal audit</text>
+
+  <!-- ORM -> DB -->
+  <line class="arrow" x1="1260" y1="285" x2="1383" y2="285" marker-end="url(#ah)"/>
+  <text class="lbl" x="1320" y="275">TLS</text>
+
+  <!-- privacy.py -> secrets bus -->
+  <g stroke="#e8590c" stroke-width="2.5" fill="none" class="dash">
+    <path d="M1245,766 H1320"/>
+    <path d="M1320,433 V766"/>
+    <path d="M1320,433 H1373" marker-end="url(#ahAmber)"/>
+    <path d="M1320,590 H1373" marker-end="url(#ahAmber)"/>
+    <path d="M1320,747 H1373" marker-end="url(#ahAmber)"/>
+  </g>
+
+  <!-- ===== Legend ===== -->
+  <g font-size="18" fill="#343a40">
+    <rect class="app" x="20" y="852" width="28" height="22" rx="4"/>
+    <text x="58" y="870">Solveki code</text>
+    <rect class="ext" x="200" y="852" width="28" height="22" rx="4"/>
+    <text x="238" y="870">Third-party service</text>
+    <rect class="data" x="420" y="852" width="28" height="22" rx="4"/>
+    <text x="458" y="870">Data &amp; keys</text>
+    <line class="arrow" x1="610" y1="863" x2="664" y2="863" marker-end="url(#ah)"/>
+    <text x="676" y="870">Request / data</text>
+    <line class="arrow dash" x1="840" y1="863" x2="894" y2="863" marker-end="url(#ah)"/>
+    <text x="906" y="870">Link, key or audit traffic</text>
+    <text x="1580" y="870" text-anchor="end" fill="#495057" font-style="italic">Every endpoint checks the user's role</text>
+  </g>
+</svg>

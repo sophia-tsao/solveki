@@ -258,7 +258,9 @@ class Settings(models.Model):
     display_name_ct = models.BinaryField(null=True, blank=True, editable=False)
     # Keyed hash of the user's Google email, refreshed at each login. Only the
     # audited `find_user` command searches it; without the pepper it's useless.
-    email_lookup = models.CharField(max_length=64, blank=True, default="", db_index=True, editable=False)
+    # db_default keeps the column insertable by code that predates this field
+    # (a schema migrated ahead of the deploy broke sign-up without it).
+    email_lookup = models.CharField(max_length=64, blank=True, default="", db_default="", db_index=True, editable=False)
 
     @classmethod
     def load(cls, user):

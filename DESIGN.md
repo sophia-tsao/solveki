@@ -11,6 +11,102 @@ onboard, and complete teacher assignments; teachers create classes, author
 assignments, and track student progress. See [Roles, classes, and
 assignments](#roles-classes-and-assignments).
 
+## Architecture
+
+```mermaid
+%%{init: {"themeVariables": {"fontSize": "32px"}, "flowchart": {"wrappingWidth": 600, "nodeSpacing": 40, "subGraphTitleMargin": {"top": 8, "bottom": 16}}}}%%
+flowchart TB
+    subgraph Frame[" "]
+        direction TB
+
+        subgraph Ext["External#nbsp;services"]
+            GIS["Google Identity Services<br/>Sign in with Google"]
+            CDN["Vercel<br/>static SPA build"]
+            KA["Khan Academy / YouTube<br/>lesson videos"]
+        end
+
+        SPA["<b>Browser · React 19 SPA</b><br/>role-keyed pages · KaTeX · answer box"]
+
+        subgraph CR["Cloud#nbsp;Run#nbsp;·#nbsp;Django#nbsp;6"]
+            MW["Middleware<br/>CORS · sessions · CSRF · request log"]
+            subgraph Views["Views#nbsp;·#nbsp;JSON#nbsp;endpoints"]
+                direction TB
+                VStudent["Student<br/>deck · dashboard<br/>courses · diagnostic"]
+                VTeacher["Teacher<br/>classes · assignments<br/>overview · insights"]
+                VAuth["Account<br/>auth · settings"]
+                Admin["Django admin"]
+            end
+            subgraph Core["Domain#nbsp;modules"]
+                direction TB
+                GEN["generators/<br/>problems + steps"]
+                ANS["answers.py<br/>answer matching"]
+                SRS["srs.py<br/>SM-2 scheduling"]
+                PRAC["practice.py<br/>deck sizing"]
+                PRIV["privacy.py<br/>hashed IDs · sealed names"]
+            end
+            ORM["models.py · Django ORM"]
+        end
+
+        subgraph Data["Data#nbsp;and#nbsp;secrets"]
+            DB[("Neon Postgres")]
+            SM["Secret Manager<br/>identity pepper"]
+            KMS["Cloud KMS<br/>name data key"]
+            LOG["Cloud Logging<br/>audit bucket"]
+        end
+
+        CDN -- "#nbsp;serves#nbsp;app#nbsp;" --> SPA
+        GIS -- "#nbsp;ID#nbsp;token#nbsp;" --> SPA
+        KA -. "#nbsp;Watch#nbsp;Video#nbsp;links#nbsp;" .-> SPA
+        SPA == "#nbsp;JSON#nbsp;+#nbsp;session#nbsp;cookie#nbsp;" ==> MW
+        MW --> Views
+        Views --> Core
+        Views --> ORM
+        Core ~~~ ORM
+        ORM -- "#nbsp;TLS#nbsp;" --> DB
+        PRIV -.-> SM
+        PRIV -.-> KMS
+        PRIV -.-> LOG
+    end
+
+    classDef ext fill:#f1f3f5,stroke:#868e96,color:#212529
+    classDef app fill:#e7f0ff,stroke:#4263eb,color:#1c2b6b
+    classDef data fill:#fff4e6,stroke:#e8590c,color:#5c2b00
+    class GIS,CDN,KA ext
+    class SPA,MW,VStudent,VTeacher,VAuth,Admin,GEN,ANS,SRS,PRAC,PRIV,ORM app
+    class DB,SM,KMS,LOG data
+
+    style Frame fill:#ffffff,stroke:#ffffff
+    style Ext fill:#ffffff,stroke:#adb5bd
+    style CR fill:#ffffff,stroke:#4263eb
+    style Views fill:#f8f9fa,stroke:#adb5bd
+    style Core fill:#f8f9fa,stroke:#adb5bd
+    style Data fill:#ffffff,stroke:#e8590c
+```
+
+Blue is Solveki's own code, grey is third-party services, and amber is where
+data and keys live. Solid arrows carry requests and data; dotted ones are links
+or key and audit traffic.
+
+- **Request path.** The SPA is static files on Vercel; every API call goes
+  straight from the browser to Cloud Run with an HttpOnly session cookie (CORS
+  with credentials). Sign-in hands Google's ID token to `POST /auth/google/`,
+  which verifies it against Google's public signing certs and opens a Django
+  session; after that Google isn't involved.
+- **Backend layering.** Views own HTTP, permissions (role checks on every
+  endpoint) and persistence through the ORM. Student views use the generators,
+  `answers`, `srs` and `practice`; teacher views use `practice` and `privacy`;
+  account views use `privacy`. The scheduling, sizing, answer-checking and
+  generator code has no database or clock access, so it is unit-tested on its
+  own. Solutions never leave the server until a card's attempts run out.
+- **Privacy services.** Secret Manager, Cloud KMS and the audit log bucket
+  back `privacy.py`. They're built on the `student-privacy` branch but not yet
+  provisioned in production (see [Implementation status](#implementation-status));
+  in local dev and CI the keys fall back to values derived from `SECRET_KEY`.
+- **Local dev** swaps the managed pieces for local ones: Vite on `:5173`,
+  `runserver` on `:8000`, and SQLite unless `DATABASE_URL` is set. See
+  [Deployment](#deployment) for the production services and the
+  [environment-variable principle](#the-environment-variable-principle).
+
 ## Repo layout
 
 ```
@@ -309,6 +405,113 @@ on yesterday's finished deck.
 
 ## Spaced repetition (SM-2)
 
+### Why spaced repetition
+
+Solveki is built for one problem: **students lose math they once learned.**
+They pass a unit and move on. Without practice, the skill fades, and it gets
+found out later, when a new topic depends on it (factoring when rational
+expressions start, fractions in algebra, everything after a summer break).
+Most homework is *massed* practice: twenty problems of the same kind on the
+night it's taught, then nothing. That feels like it works, because performance
+that night is high, but long-term retention is poor. Spaced repetition goes
+straight at this gap.
+
+**The evidence is strong, and it holds for math.** Two of the best-replicated
+results in learning science are the *spacing effect* (the same amount of
+practice spread out beats practice crammed together; Ebbinghaus 1885; Cepeda et
+al. 2006, a meta-analysis of hundreds of experiments) and the *testing effect*
+(trying to retrieve an answer strengthens memory more than re-reading it;
+Roediger & Karpicke 2006). Dunlosky et al. (2013) reviewed ten common study
+techniques and rated only these two as "high utility". The effects aren't
+limited to vocabulary-style facts. In math, spaced practice beat the same
+practice massed on a delayed test (Rohrer & Taylor 2006). Mixing problem types
+instead of blocking them raised scores on later tests sharply (Rohrer & Taylor
+2007). The gain held up in a classroom randomized trial, where interleaved
+practice nearly doubled delayed test scores (Rohrer, Dedrick & Stershic 2015). Solveki gets all three at once: every card is a retrieval
+attempt, SM-2 spaces the attempts, and the deck interleaves topics (each
+topic's repeats are spread through the deck, not run in a block; see
+`_build_cards`).
+
+**Generated problems are what make it work for math.** Classic flashcard
+spaced repetition has a known failure mode: students memorize *the card* (this
+prompt → this answer) instead of the skill. Solveki's generators make a fresh
+problem every time, so the schedulable unit is a *topic*, not a problem (see
+`TopicReview`), and a successful review shows the student can still do the
+procedure, not that they remember an answer. Without generators, spaced
+repetition over a fixed problem bank would wear out the bank. With generators,
+it is cheap and endless.
+
+**It answers "what should I practice today?" automatically.** A student with
+dozens of selected topics, plus teacher assignments, can't hand-pick a good
+daily mix, and neither can a teacher for 30 students. The schedule does the
+allocation: shaky and lapsed topics come back tomorrow and take more of the
+deck, mastered ones fade to weeks or months apart (capped at a year), and the
+daily deck stays bounded (no day over 100 cards; see [Deck sizing](#deck-sizing)).
+Time goes where forgetting is happening, not to re-drilling what a student
+already knows. This is also why the onboarding diagnostic seeds schedules
+instead of just picking topics: material a student has mastered starts far
+out, so they don't spend their first week on it.
+
+**It keeps assignments from being one-and-done.** In a typical class, an
+assignment is done once and forgotten. Here an assignment adds its topics to
+the student's own practice, so the same engine keeps bringing them back after
+the due date. A teacher who assigned linear equations in September still has
+them reviewed, at a rate set by each student's results, in November.
+
+**The schedule doubles as a mastery signal.** A topic's interval and ease say
+how well a student holds it over time, which a one-day score can't. "Due back
+in 23 days" means the student has passed it repeatedly at growing gaps. Teacher
+analytics and the student progress page both read this state directly, not a
+separate gradebook.
+
+#### Why SM-2 in particular
+
+SM-2 is the simplest scheduler that still adapts to each student. Its whole
+state is three numbers (`ease`, `interval`, `repetitions`), it is a pure
+function (`srs.py` is easy to test and reason about), and its output can be
+shown to students and teachers as-is ("due in 8 days"). The alternatives
+were weighed against that:
+
+- **Leitner boxes** are simpler but coarse: every topic in a box shares a
+  fixed interval, so they can't tell an easy topic from a hard one.
+- **FSRS and other fitted models** schedule more efficiently for flashcards,
+  but they fit parameters to a long per-user history of individual card
+  recalls. Solveki's review is a *day's accuracy on a topic*, not a single
+  remembered/forgotten event. New users have no history, and a fitted model is
+  harder for a teacher to understand.
+- **Mastery-only progression** (practice until it's mastered, then move on)
+  handles first learning well but has no notion of forgetting, which is the
+  problem Solveki exists to solve.
+
+#### What it costs, and how the design compensates
+
+SM-2 was designed for recalling facts, not for procedural skill, and its
+assumptions don't all hold here. The rest of this section is mostly the
+adaptations:
+
+- *Procedures are noisy:* one arithmetic slip isn't forgetting. So a topic is
+  graded **once per day from that day's accuracy**, in tiers, never from its
+  worst answer ([once-per-day rule](#the-once-per-day-grading-rule)).
+- *A new topic is learned during the session, not recalled.* On a learning day
+  only the last 5 answers count, so early mistakes while working it out aren't
+  held against the student.
+- *SM-2 assumes reviews happen on their due day.* Early reviews don't count as
+  passes, and an assignment's card budget makes some reviews late on purpose
+  ([card budget](#an-assignments-card-budget)).
+- *Spaced repetition needs a daily habit, and missed days pile up.* Deck sizing
+  caps each day and spreads the backlog. The practice calendar makes the habit
+  visible.
+- *Spaced practice feels harder than massed practice* (that difficulty is
+  part of why it works). The two-attempt UI, half credit for a second try, and
+  a video link on every card keep it from feeling punishing.
+
+These rules were tuned by simulating weeks of practice for several kinds of
+student, and `tests/test_deck_simulation.py` checks them continually. The bet
+is that a scheduler students can understand, with a few adaptations for math,
+beats both no scheduling and a black-box model.
+
+### How it works
+
 Solveki schedules practice with SuperMemo-2. The design splits cleanly into
 *pure scheduling math* and *stateful application*:
 
@@ -342,6 +545,67 @@ Solveki schedules practice with SuperMemo-2. The design splits cleanly into
   `srs.grade_day`, and writes the topic's `TopicReview` (including its new
   `due_date = today + interval`). `_ordered_topics` reads those `due_date`s to
   order the deck but never computes them.
+
+### The loop at a glance
+
+How a topic moves through one day: it's picked for the deck by its due date,
+graded once from all of that day's answers, and given its next due date. Read
+the columns left to right; the sections below give the detail behind each box.
+
+```mermaid
+%%{init: {"themeVariables": {"fontSize": "24px"}, "flowchart": {"wrappingWidth": 600, "subGraphTitleMargin": {"top": 8, "bottom": 16}, "padding": 16, "nodeSpacing": 30, "rankSpacing": 40}}}%%
+flowchart LR
+    subgraph Pick["1#nbsp;·#nbsp;Pick#nbsp;today's#nbsp;deck"]
+        direction TB
+        P1["Selected topics<br/>from the diagnostic,<br/>assignments, own picks"]
+        P2["Sort by due date<br/>most overdue first<br/>new topic = due today"]
+        P3["Required cards first<br/>assignment share,<br/>due reviews, lapses"]
+        P4["Pool cards fill the rest<br/>more for overdue topics<br/>default deck only"]
+        P1 --> P2 --> P3 --> P4
+    end
+
+    subgraph Answer["2#nbsp;·#nbsp;Answer#nbsp;each#nbsp;card"]
+        direction TB
+        A1["Student answers<br/>up to two attempts"]
+        A2["Credit per answer<br/>first try: 1<br/>second try: ½<br/>wrong: 0"]
+        A3["Saved as an<br/>AnswerRecord"]
+        A1 --> A2 --> A3
+    end
+
+    subgraph Grade["3#nbsp;·#nbsp;Grade#nbsp;the#nbsp;day"]
+        direction TB
+        G1["First answer today<br/>snapshots the topic's<br/>morning schedule"]
+        G2["Accuracy of all<br/>today's answers<br/>new topic: last 5 only"]
+        G3["One grade per topic<br/>per day, redone<br/>after every answer"]
+        G1 --> G2 --> G3
+    end
+
+    subgraph Schedule["4#nbsp;·#nbsp;Schedule#nbsp;next#nbsp;review"]
+        direction TB
+        S1["90%+: interval × ease<br/>75%+: interval × ease<br/>60%+: interval × 1.2<br/>below 60%: 1 day<br/>early pass: no change"]
+        S2["Assignment done at 85%+<br/>at least 6 days"]
+        S3["due_date =<br/>today + interval<br/>at most 365 days"]
+        L1["Struggling today?<br/>extra card, back to 2<br/>Tomorrow: back to 1"]
+        S1 --> S2 --> S3 -.-> L1
+    end
+
+    Pick --> Answer --> Grade --> Schedule
+
+    classDef pick fill:#ffffff,stroke:#4f6fd0,color:#1b1b1b
+    classDef answer fill:#ffffff,stroke:#2e9c6a,color:#1b1b1b
+    classDef grade fill:#ffffff,stroke:#c98a1b,color:#1b1b1b
+    classDef schedule fill:#ffffff,stroke:#b5527e,color:#1b1b1b
+    classDef loop fill:#f4f4f4,stroke:#888888,stroke-dasharray:4 3,color:#1b1b1b
+    class P1,P2,P3,P4 pick
+    class A1,A2,A3 answer
+    class G1,G2,G3 grade
+    class S1,S2,S3 schedule
+    class L1 loop
+    style Pick fill:#eef2fc,stroke:#4f6fd0,color:#1b1b1b
+    style Answer fill:#eaf6f0,stroke:#2e9c6a,color:#1b1b1b
+    style Grade fill:#fbf3e4,stroke:#c98a1b,color:#1b1b1b
+    style Schedule fill:#f9ecf2,stroke:#b5527e,color:#1b1b1b
+```
 
 ### Deck sizing
 
