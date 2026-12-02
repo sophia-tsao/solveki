@@ -402,7 +402,7 @@ function Diagnostic({ onNavigate, userId }) {
             <button className="diagnostic-btn diagnostic-btn-ghost" onClick={() => onNavigate('courses')}>
               Review selections
             </button>
-            <button className="diagnostic-btn diagnostic-btn-primary" onClick={() => onNavigate('math')}>
+            <button className="diagnostic-btn diagnostic-btn-primary" onClick={() => onNavigate('review')}>
               Start practicing
             </button>
           </div>

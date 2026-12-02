@@ -25,10 +25,19 @@ with a code, author **assignments** (a set of topics plus the fewest cards to
 answer on them), and assign them to classes with due dates. Assigning it adds
 its topics to each enrolled student's own practice (and to anyone who joins the
 class later), and each assignment gets its own daily deck for the student
-carrying its cards until the due date (with several open, the practice page
-lists them to pick from), so assignment work is graded and scheduled by the same SM-2 engine as normal
-practice. Students who get the topics right finish at the teacher's count;
+carrying its cards until the due date, opened from the student's
+**Assignments** page, so assignment work is graded and scheduled by the same
+SM-2 engine as normal practice. Every assignment's deck is a mix: its own topics, plus reviews of
+the topics that teacher assigned the student before, as SM-2 brings them due.
+Students who get the topics right finish at the teacher's count;
 students who struggle get extra practice, up to 1.5 times as many cards.
+
+Separately from assignments, students have a **Review** page, their home
+page: a daily deck over every topic they've selected, including ones no
+teacher assigned. It's always available, whatever is assigned. Answers there
+feed the same SM-2 schedule and still count toward any open assignment on the
+topic. There's no separate Practice page: students review from Review and do
+assignments from Assignments.
 Teachers track progress from an overview that leads with what needs them
 (this week's numbers against a weekly goal, a ranked list of overdue, quiet or
 struggling students and trouble-spot topics, and what's due soon), a class page
@@ -101,8 +110,14 @@ DEBUG=1
 GOOGLE_OAUTH_CLIENT_ID=your-client-id.apps.googleusercontent.com
 ```
 
-`DEBUG` is off unless set, and with it off the server refuses to start without
-a `SECRET_KEY`, so production must set `SECRET_KEY` (and leave `DEBUG` unset).
+`DEBUG` is off unless set. With it off, the server refuses to start unless
+`SECRET_KEY`, `IDENTITY_PEPPER` and `NAME_KMS_KEY` are all set, so production
+must set all three (and leave `DEBUG` unset). `IDENTITY_PEPPER` keys the hashes
+that replace Google IDs and emails, and `NAME_KMS_KEY` is the Cloud KMS key that
+protects students' encrypted names. In production `SECRET_KEY` and
+`IDENTITY_PEPPER` come from Secret Manager. With `DEBUG` on, both privacy keys
+fall back to values derived from `SECRET_KEY`. See "Student privacy" in
+[DESIGN.md](DESIGN.md).
 
 ### Frontend (React + Vite, port 5173)
 
@@ -131,8 +146,11 @@ The backend exposes a small JSON API under the app's URLs, including:
 - `GET /deck/`, `POST /deck/advance/` — the daily practice deck; each card
   includes its topic name and "Learn more" link, but not its solution. Advancing
   may report an answer outcome that updates the topic's spaced-repetition
-  schedule. `?assignment=<id>` picks an assignment's deck; without it, several
-  open assignments return a list to choose from.
+  schedule. `?assignment=<id>` picks an assignment's deck (its topics mixed
+  with reviews of the teacher's earlier assignments) and `?review=1` the review
+  deck (every selected topic); the app always sends one of them. Without
+  either, one open assignment opens its deck, several return a list to choose
+  from, and none opens the review deck.
 - `POST /deck/check/` — grade an answer to the current card on the server; the
   solution is only returned once the card's attempts run out
 - `GET /dashboard/` — selected/upcoming topics with their SM-2 state
@@ -162,9 +180,19 @@ endpoints.
 
 ## Testing
 
-- **Backend unit tests:** `cd backend && python manage.py test`
-- **Frontend unit tests (Vitest):** `cd frontend && npm test`
+- **Backend unit tests:** `cd backend && python manage.py test` (needs
+  Postgres; see below). Deck behaviour lives in `test_deck.py`,
+  `test_srs_integration.py`, `test_classes_assignments.py` (assignment decks,
+  their review mix, and the review deck) and `test_deck_simulation.py`
+  (the scheduling constraints over simulated weeks).
+- **Frontend unit tests (Vitest):** `cd frontend && npm test`.
+  `MathProblem.test.jsx` covers the deck UI (the review deck and assignment
+  decks); `App.test.jsx` the routing (Review as the student home page,
+  assignment decks opened from Assignments).
 - **End-to-end tests (Playwright):** see below.
+
+The backend models use `CharField`s without `max_length`, which SQLite rejects,
+so point `DATABASE_URL` at Postgres before running the backend tests.
 
 ### End-to-end tests
 

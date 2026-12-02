@@ -19,6 +19,6 @@ test.describe('settings page', () => {
     await expect(
       page.getByRole('main').getByRole('button', { name: 'Log in / Register' })
     ).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Practice' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Review', exact: true })).toHaveCount(0);
   });
 });

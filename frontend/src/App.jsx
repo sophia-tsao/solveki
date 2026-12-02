@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import CourseList from './CourseList.jsx';
 import MathProblem from './MathProblem.jsx';
@@ -28,18 +28,20 @@ const log = createLogger('app');
 // Pages available per role. The hash router validates the requested page
 // against the current user's set, so a student can't navigate to a teacher
 // page by editing the URL (the backend also enforces this on every endpoint).
-const STUDENT_PAGES = ["math", "dashboard", "courses", "settings", "diagnostic", "assignments", "student-classes"];
+const STUDENT_PAGES = ["math", "review", "dashboard", "courses", "settings", "diagnostic", "assignments", "student-classes"];
 const TEACHER_PAGES = ["teacher-overview", "classes", "class-detail", "student-detail", "teacher-assignments", "assignment-builder", "assignment-detail", "teacher-guide", "settings"];
 
 function pagesForRole(role) {
   return role === "teacher" ? TEACHER_PAGES : STUDENT_PAGES;
 }
 
+// A student's home is the Review page. "math" is only an assignment's deck
+// (`#/math/<id>`, opened from the Assignments page); without an id it's Review.
 function routeForRole(role) {
   const route = parseHash();
   const pages = pagesForRole(role);
-  if (pages.includes(route.page)) return route;
-  return { page: role === "teacher" ? "teacher-overview" : "math", id: null, params: {} };
+  if (pages.includes(route.page) && !(route.page === "math" && route.id == null)) return route;
+  return { page: role === "teacher" ? "teacher-overview" : "review", id: null, params: {} };
 }
 
 function App() {
@@ -105,15 +107,6 @@ function App() {
     }
   }, [user, route]);
 
-  // The assignment deck the practice page last showed (null for the review deck
-  // or the assignment list), so the header's Practice link returns the student
-  // to the card they left rather than the list. Leaving a deck through its own
-  // "Back to assignments" / "Exit assignment" button resets it.
-  const practiceDeck = useRef(null);
-  useEffect(() => {
-    if (route.page === "math") practiceDeck.current = route.id;
-  }, [route]);
-
   // `params` adds page context to the hash (e.g. { class: 3 }). `forRole`
   // overrides the current role for the page-validity check. It's needed right
   // after a role is chosen, when the ['me'] session update hasn't propagated
@@ -153,9 +146,8 @@ function App() {
 
   function handleLoggedOut() {
     setSession(null);
-    practiceDeck.current = null;
     window.location.hash = "#/";
-    setRoute({ page: "math", id: null, params: {} });
+    setRoute({ page: "review", id: null, params: {} });
   }
 
   if (authLoading) {
@@ -181,20 +173,21 @@ function App() {
   return (
     <div className="app-shell">
       <Header
-        currentPage={page}
+        // An assignment's deck sits under the Assignments page it's opened from.
+        currentPage={page === "math" ? "assignments" : page}
         role={role}
-        linkClicked={(p) => navigate(p, p === "math" ? practiceDeck.current : null)}
+        linkClicked={(p) => navigate(p)}
       />
       <main className="app-main">
         {/* Student pages */}
         {page === "math" && (
-          // Keyed by the assignment so switching decks starts from a clean card.
-          <MathProblem
-            key={id ?? "practice"}
-            assignmentId={id}
-            onOpenAssignment={(aid) => navigate("math", aid)}
-            onExit={() => navigate("assignments")}
-          />
+          // An assignment's deck. Keyed by the assignment so switching decks
+          // starts from a clean card.
+          <MathProblem key={id} assignmentId={id} onExit={() => navigate("assignments")} />
+        )}
+        {page === "review" && (
+          // The review deck over every selected topic, whatever is assigned.
+          <MathProblem key="review" />
         )}
         {page === "dashboard" && <Dashboard />}
         {page === "courses" && <CourseList userId={user.id} onStartDiagnostic={() => navigate("diagnostic")} />}

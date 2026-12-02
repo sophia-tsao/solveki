@@ -23,7 +23,7 @@ This document explains:
   only after the student joins that teacher's class with a class code.
   Students can't see each other's data.
 - **The people who run Solveki are kept away from student identities.** Under
-  the approved design, Solveki stores no student email. The student's name is
+  the current design (live since November 30, 2026), Solveki stores no student email. The student's name is
   stored encrypted, with a key the operators can't read. Any operator access to
   a student's identity requires a written reason and leaves a permanent audit
   record.
@@ -32,9 +32,9 @@ This document explains:
 
 ## What is in place today, and what is planned
 
-Being clear about timing matters, so this table separates the two. "Planned"
-items are part of an approved design and are being built. They are not yet in
-effect.
+Being clear about timing matters, so this table separates the two. The
+privacy design described here went live on November 30, 2026. "Planned" items
+are not yet in effect.
 
 | Protection | Status |
 | --- | --- |
@@ -44,10 +44,10 @@ effect.
 | All traffic encrypted (HTTPS), including between the app and its database | **In place** |
 | A user can delete their account, which deletes their data | **In place** |
 | No ads, analytics or third-party tracking scripts | **In place** |
-| Student email address not stored at all | Planned. Today the email is stored and shown to the student's teachers |
-| Student name stored only in encrypted form | Planned. Today the name is stored unencrypted |
-| Operators can't read names without leaving an audit record | Planned |
-| Permanent, tamper-resistant audit log of every operator access | Planned |
+| Student email address not stored | **In place.** Only a scrambled (keyed-hash) form is kept, for audited support lookups. Teachers never see it |
+| Student name stored only in encrypted form | **In place.** Database copies made before November 30, 2026 still hold the old unencrypted names. Deleting them is planned |
+| Operators can't read names without leaving an audit record | **In place** for the live database. Older copies remain until they're deleted (above) |
+| Permanent, tamper-resistant audit log of every operator access | **In place.** A locked log bucket keeps every record for 400 days |
 
 This document will be updated as each planned item goes live.
 
@@ -68,7 +68,7 @@ This document will be updated as each planned item goes live.
 - a permanent account identifier;
 - the email address, name and profile picture.
 
-Under the approved design, only a scrambled (keyed-hash) form of the account
+Only a scrambled (keyed-hash) form of the account
 identifier is kept. The email, Google name and picture are discarded at
 sign-in.
 
@@ -77,8 +77,7 @@ photos, location, contacts, or anything from the student's Google account
 beyond sign-in.
 
 The "Report issue" button lets a student flag a math problem they think is
-wrong, with an optional comment. Under the approved design, the comment box
-will ask students not to include personal information.
+wrong, with an optional comment. The comment box asks students not to include personal information.
 
 ## How sign-in works
 
@@ -109,7 +108,7 @@ then thrown away; it is never stored or logged.
 | Their teachers | For each class the student joined: the student's name, practice activity, accuracy, assignment progress and which topics they find hard. This is what lets a teacher spot who needs help |
 | Other teachers | Nothing. A teacher can't open a student who isn't in one of their classes |
 | Other students | Nothing |
-| Solveki operators | Under the approved design: practice data under an internal number, but no name or email. Seeing a name requires the audited break-glass process below |
+| Solveki operators | Practice data under an internal number, but no name or email. Seeing a name requires the audited break-glass process below |
 
 The student controls enrollment by entering a class code. A teacher can remove
 a student from a class.
@@ -117,9 +116,10 @@ a student from a class.
 ## How Solveki limits its own operators' access
 
 A school is right to ask what the people running a service can see. The
-approved design makes student identities hard for operators to reach, and
-impossible to reach without a record. *Everything in this section is planned,
-not yet in effect (see the status table above).*
+design makes student identities hard for operators to reach, and impossible to
+reach without a record. *Everything in this section has been in effect since
+November 30, 2026, except for database copies made before that date (see the
+status table above).*
 
 - **No email is stored.** There's nothing to search by.
 - **The name is stored encrypted.** It's encrypted with a key held in Google
@@ -156,8 +156,8 @@ needs that access.
 
 | Provider | Role | What it handles |
 | --- | --- | --- |
-| Google Cloud (Cloud Run, us-central1, USA) | Runs the Solveki service. Under the approved design, also holds the encryption key and audit logs | Requests to the service. Standard request logs (time, page requested, IP address) |
-| Neon | Managed PostgreSQL database | Account and practice data. Under the approved design, names are encrypted before they reach it |
+| Google Cloud (Cloud Run, us-central1, USA) | Runs the Solveki service. Also holds the encryption key and audit logs | Requests to the service. Standard request logs (time, page requested, IP address) |
+| Neon | Managed PostgreSQL database | Account and practice data. Names are encrypted before they reach it |
 | Vercel | Delivers the app's web pages | Standard request logs (time, page requested, IP address) |
 | Google Identity Services | Sign-in only | The sign-in step described above |
 

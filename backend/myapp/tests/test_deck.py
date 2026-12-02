@@ -647,6 +647,10 @@ class GradeTopicTests(TestCase):
         self.assertEqual(review.due_date, self.today + datetime.timedelta(days=6))
 
 
+# What the review deck adds to every payload (see `deck._deck_payload`).
+_REVIEW = {"review": True, "open_assignments": 0}
+
+
 @mock.patch("myapp.views.mathgenerator.gcd", return_value=("$1+1=$", "$2$"))
 class AddPracticeTests(TestCase):
     """Cards the deck adds during the day: learning steps and confirming a slip."""
@@ -673,7 +677,7 @@ class AddPracticeTests(TestCase):
             data = self._advance(outcome)
             self.assertNotIn("completed", data)  # not enough yet: another card
         data = self._advance("correct_first")  # 3 of the last 4 right
-        self.assertEqual(data, {"completed": True, "total": 4})
+        self.assertEqual(data, {"completed": True, "total": 4, **_REVIEW})
         kinds = [p.get("kind") for p in DailyDeck.objects.get(user=self.user).problems]
         self.assertEqual(kinds, ["pool", "extra", "extra", "extra"])
 
@@ -682,7 +686,7 @@ class AddPracticeTests(TestCase):
         self.client.get(f"/deck/?today={self.DAY}")
         for _ in range(practice.MAX_TOPIC_CARDS_PER_DAY):
             data = self._advance("incorrect")
-        self.assertEqual(data, {"completed": True, "total": practice.MAX_TOPIC_CARDS_PER_DAY})
+        self.assertEqual(data, {"completed": True, "total": practice.MAX_TOPIC_CARDS_PER_DAY, **_REVIEW})
 
     def test_slip_on_a_lone_review_card_gets_a_confirming_card(self, _gen):
         TopicReview.objects.create(
@@ -693,7 +697,7 @@ class AddPracticeTests(TestCase):
         self._advance("incorrect")  # a lapse on one card: confirm before it sticks
         for _ in range(3):
             data = self._advance("correct_first")
-        self.assertEqual(data, {"completed": True, "total": 4})
+        self.assertEqual(data, {"completed": True, "total": 4, **_REVIEW})
         review = TopicReview.objects.get(user=self.user, topic=self.topic)
         # 3 of 4: a normal pass, not a lapse, and no ease lost to the slip.
         self.assertEqual(review.repetitions, 4)
@@ -705,7 +709,7 @@ class AddPracticeTests(TestCase):
             due_date=datetime.date(2026, 7, 21),
         )
         self.client.get(f"/deck/?today={self.DAY}")
-        self.assertEqual(self._advance("correct_first"), {"completed": True, "total": 1})
+        self.assertEqual(self._advance("correct_first"), {"completed": True, "total": 1, **_REVIEW})
 
 
 class AdvanceGradingTests(TestCase):

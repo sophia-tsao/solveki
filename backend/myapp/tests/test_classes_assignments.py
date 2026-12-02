@@ -538,18 +538,36 @@ class StartAssignmentTests(TestCase):
         deck = DailyDeck.objects.get(user=self.student, assignment_id=a["id"])
         self.assertLessEqual(len(deck.problems), 38)
 
+    def _due_topic(self, name, days_overdue=0):
+        """A selected topic the student has practiced, due for review."""
+        topic = make_topic(self.course, topic_name=name, generator_name="gcd")
+        select(self.student, topic)
+        TopicReview.objects.create(
+            user=self.student, topic=topic, ease=2.0, interval=4, repetitions=2,
+            due_date=timezone.localdate() - timezone.timedelta(days=days_overdue),
+        )
+        return topic
+
+    def _given(self, topics, teacher=None, started_at=None):
+        """A done assignment of `topics` from `teacher` (ours by default) that reached the student at `started_at`."""
+        teacher = teacher or self.teacher
+        cls = Classroom.objects.create(
+            teacher=teacher, name="Earlier", join_code=f"E{Classroom.objects.count():05d}",
+        )
+        a = Assignment.objects.create(teacher=teacher, title="Earlier", deck_size=4)
+        for topic in topics:
+            AssignmentTopic.objects.create(assignment=a, topic=topic)
+        StudentAssignment.objects.create(
+            assignment=a, classroom=cls, student=self.student,
+            status=StudentAssignment.COMPLETED,
+            started_at=started_at or timezone.now() - timezone.timedelta(days=10),
+        )
+        return a
+
     def _backlog(self, count):
-        """`count` older selected topics due for review, the higher the index the more overdue."""
-        today = timezone.localdate()
-        topics = []
-        for i in range(count):
-            topic = make_topic(self.course, topic_name=f"Old{i}", generator_name="gcd")
-            select(self.student, topic)
-            TopicReview.objects.create(
-                user=self.student, topic=topic, ease=2.0, interval=4, repetitions=2,
-                due_date=today - timezone.timedelta(days=i),
-            )
-            topics.append(topic)
+        """`count` topics from our earlier assignment, due for review; the higher the index the more overdue."""
+        topics = [self._due_topic(f"Old{i}", days_overdue=i) for i in range(count)]
+        self._given(topics)
         return topics
 
     def test_reviews_of_older_topics_fit_the_assignments_budget(self, _gen):
@@ -566,6 +584,58 @@ class StartAssignmentTests(TestCase):
         self.assertEqual(
             TopicReview.objects.filter(user=self.student, due_date__lte=timezone.localdate()).count(), 20,
         )
+
+    def test_assignment_reviews_only_the_teachers_earlier_topics(self, _gen):
+        # Every topic here is due, but the deck mixes in only what this
+        # teacher assigned before; the rest are left to the review deck.
+        earlier = self._due_topic("Earlier")
+        self._given([earlier])
+        own = self._due_topic("Own pick")
+        theirs = self._due_topic("Other teacher's")
+        self._given([theirs], teacher=make_teacher())
+        later = self._due_topic("Assigned later")
+        week = timezone.localtime() + timezone.timedelta(days=6)
+        a, _ = self._setup_assignment(deck_size=12, due_at=week)
+        self._given([later], started_at=timezone.now() + timezone.timedelta(hours=1))
+        self._deck(a)
+        self.assertEqual(self._deck_topics(a), {self.picked.id, earlier.id})
+        for topic in (own, theirs, later):
+            self.assertEqual(
+                TopicReview.objects.get(user=self.student, topic=topic).due_date, timezone.localdate(),
+            )
+
+    def test_review_deck_is_always_available(self, _gen):
+        # With an assignment open, `?review=1` still opens the review deck:
+        # every selected topic, assigned or not, at the student's own setting,
+        # without the assignment's share.
+        settings = Settings.load(self.student)
+        settings.questions_per_day = 3
+        settings.save(update_fields=["questions_per_day"])
+        own = make_topic(self.course, topic_name="Own pick", generator_name="gcd")
+        select(self.student, own)
+        a, _ = self._setup_assignment(deck_size=8, due_at=self._due_today())
+        self.assertEqual(self._deck()["assignment"]["id"], a["id"])
+
+        data = self.client.get("/deck/?review=1").json()
+        self.assertEqual((data["review"], data["open_assignments"], data["total"]), (True, 1, 3))
+        self.assertNotIn("assignment", data)
+        deck = DailyDeck.objects.get(user=self.student, assignment__isnull=True)
+        self.assertEqual({p["topic_id"] for p in deck.problems}, {self.picked.id, own.id})
+        self.assertFalse(any(p["kind"] == "required" for p in deck.problems))
+        # Answers in it still count toward the open assignment on that topic.
+        while deck.problems[deck.current_index]["topic_id"] != self.picked.id:
+            self.client.post("/deck/advance/?review=1", data=json.dumps({"outcome": "correct_first"}),
+                             content_type="application/json")
+            deck.refresh_from_db()
+        self.client.post("/deck/advance/?review=1", data=json.dumps({"outcome": "correct_first"}),
+                         content_type="application/json")
+        self.assertEqual(self._row(a).cards_answered, 1)
+
+    def test_review_deck_opens_with_several_assignments_open(self, _gen):
+        self._setup_assignment()
+        self._setup_assignment()
+        self.assertIn("choose", self._deck())
+        self.assertTrue(self.client.get("/deck/?review=1").json()["review"])
 
     def test_two_open_assignments_never_share_a_review(self, _gen):
         backlog = self._backlog(4)
@@ -676,7 +746,7 @@ class StartAssignmentTests(TestCase):
         select(self.student, own)
         self.client.get("/deck/")
         a = self._create_and_assign(cls)
-        # Today's default deck is rebuilt with the new topic when next loaded.
+        # Today's review deck is rebuilt with the new topic when next loaded.
         default = DailyDeck.objects.get(user=self.student, assignment__isnull=True)
         self.assertTrue(default.needs_regen)
         # With one assignment open, the practice page opens its deck instead.
@@ -851,8 +921,8 @@ class StartAssignmentTests(TestCase):
             (data["assignment"]["id"], data["assignment"]["open"], data["total"]), (a["id"], False, 3)
         )
         self.assertEqual(self._deck_topics(a), {self.picked.id})
-        # With nothing open, the practice page is the default deck again.
-        self.assertNotIn("assignment", self._deck())
+        # With nothing open, the practice page is the review deck again.
+        self.assertTrue(self._deck()["review"])
 
     def test_deck_for_an_assignment_not_given_to_the_student_is_404(self, _gen):
         a, _ = self._setup_assignment()

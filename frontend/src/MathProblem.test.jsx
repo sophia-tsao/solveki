@@ -75,7 +75,7 @@ describe('MathProblem — initial load', () => {
     expect(bar).toHaveAttribute('aria-valuemax', '3');
     expect(screen.queryByText(/of 3 questions/)).not.toBeInTheDocument();
     expect(screen.getByText('Attempt 1 of 2')).toBeInTheDocument();
-    expect(apiFetch).toHaveBeenCalledWith('/deck/?today=2026-07-20');
+    expect(apiFetch).toHaveBeenCalledWith('/deck/?today=2026-07-20&review=1');
   });
 
   it('shows the no-topics prompt when the deck is empty', async () => {
@@ -121,7 +121,7 @@ describe('MathProblem — day rollover', () => {
 
     await findQuestion(1, 3);
     expect(apiFetch).toHaveBeenCalledTimes(2);
-    expect(apiFetch).toHaveBeenLastCalledWith('/deck/?today=2026-07-21');
+    expect(apiFetch).toHaveBeenLastCalledWith('/deck/?today=2026-07-21&review=1');
   });
 
   it('reloads on the interval when the day rolls over while the tab stays focused', async () => {
@@ -144,7 +144,7 @@ describe('MathProblem — day rollover', () => {
       await vi.advanceTimersByTimeAsync(60 * 1000);
 
       await vi.waitFor(() =>
-        expect(apiFetch).toHaveBeenLastCalledWith('/deck/?today=2026-07-21'),
+        expect(apiFetch).toHaveBeenLastCalledWith('/deck/?today=2026-07-21&review=1'),
       );
       expect(apiFetch).toHaveBeenCalledTimes(2);
     } finally {
@@ -690,89 +690,40 @@ describe('MathProblem — completion confetti', () => {
   });
 });
 
-describe('MathProblem — assignment decks', () => {
-  it('shows no assignment title on the review deck', async () => {
-    apiFetch.mockResolvedValueOnce(deckResponse({ ...ACTIVE_DECK, topic_name: 'Fractions' }));
+describe('MathProblem — review and assignment decks', () => {
+  it('opens the review deck without an assignment, and names it on every call', async () => {
+    const user = userEvent.setup();
+    apiFetch
+      .mockResolvedValueOnce(deckResponse({ ...ACTIVE_DECK, review: true, open_assignments: 2 }))
+      .mockResolvedValueOnce(CHECK_CORRECT)
+      .mockResolvedValueOnce(deckResponse({ ...ACTIVE_DECK, current_number: 2, review: true, open_assignments: 2 }));
     const { container } = renderWithClient(<MathProblem />);
     await findQuestion(1, 3);
+    expect(apiFetch).toHaveBeenCalledWith('/deck/?today=2026-07-20&review=1');
+    // Open assignments don't change it: they're opened from the Assignments page.
     expect(container.querySelector('.math-problem-assignment')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Back to assignments' })).not.toBeInTheDocument();
+
+    await user.type(screen.getByRole('textbox'), '4');
+    await user.click(screen.getByRole('button', { name: /submit|check/i }));
+    await findQuestion(2, 3, 2000);
+    const urls = apiFetch.mock.calls.map(([url]) => url);
+    expect(urls).toContain('/deck/check/?today=2026-07-20&review=1');
+    expect(urls).toContain('/deck/advance/?today=2026-07-20&review=1');
   });
 
-  const CHOICES = [
-    { assignment_id: 7, title: 'Unit 3', class_name: 'Period 1', due_at: null, completion_pct: 40, cards_answered: 2 },
-    { assignment_id: 9, title: 'Quiz prep', due_at: null, completion_pct: 0, cards_answered: 0, overdue: true },
-  ];
-
-  it('lists the open assignments to pick from when there are several', async () => {
-    const user = userEvent.setup();
-    const onOpenAssignment = vi.fn();
-    apiFetch.mockResolvedValueOnce(deckResponse({ choose: CHOICES }));
-    renderWithClient(<MathProblem onOpenAssignment={onOpenAssignment} />);
-
-    expect(await screen.findByText('Choose an assignment')).toBeInTheDocument();
-    expect(screen.getByText('Unit 3')).toBeInTheDocument();
-    expect(screen.getByText(/^Period 1 · No due date/)).toBeInTheDocument();
-    // A late one (late work allowed) is listed, flagged overdue.
-    expect(screen.getByText(/40% done$/)).toBeInTheDocument();
-    expect(screen.getByText(/0% done · overdue$/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Begin' }));
-    expect(onOpenAssignment).toHaveBeenCalledWith(9);
-  });
-
-  it("loads the routed assignment's deck and links back to the list", async () => {
-    const user = userEvent.setup();
-    const onOpenAssignment = vi.fn();
-    apiFetch.mockResolvedValueOnce(deckResponse({
-      ...ACTIVE_DECK, assignment: { id: 7, title: 'Unit 3', open: true }, open_assignments: 2,
-    }));
-    renderWithClient(<MathProblem assignmentId={7} onOpenAssignment={onOpenAssignment} />);
-
-    await findQuestion(1, 3);
-    expect(apiFetch).toHaveBeenCalledWith('/deck/?today=2026-07-20&assignment=7');
-    expect(screen.getByText('Unit 3')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Back to assignments' }));
-    expect(onOpenAssignment).toHaveBeenCalledWith(null);
-  });
-
-  it('leaves the only open assignment for the Assignments page, and a finished one for practice', async () => {
+  it("loads the routed assignment's deck and links back to the Assignments page", async () => {
     const user = userEvent.setup();
     const onExit = vi.fn();
-    const onOpenAssignment = vi.fn();
-    apiFetch.mockResolvedValueOnce(deckResponse({
-      ...ACTIVE_DECK, assignment: { id: 7, title: 'Unit 3', open: true }, open_assignments: 1,
-    }));
-    const { unmount } = renderWithClient(
-      <MathProblem assignmentId={7} onExit={onExit} onOpenAssignment={onOpenAssignment} />,
-    );
-    await findQuestion(1, 3);
-    await user.click(screen.getByRole('button', { name: 'Exit assignment' }));
-    expect(onExit).toHaveBeenCalled();
-    unmount();
-
-    apiFetch.mockResolvedValueOnce(deckResponse({
-      ...ACTIVE_DECK, assignment: { id: 8, title: 'Done HW', open: false }, open_assignments: 0,
-    }));
-    renderWithClient(<MathProblem assignmentId={8} onExit={onExit} onOpenAssignment={onOpenAssignment} />);
-    await findQuestion(1, 3);
-    await user.click(screen.getByRole('button', { name: 'Exit assignment' }));
-    expect(onOpenAssignment).toHaveBeenCalledWith(null);
-    expect(onExit).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps answering on the one open assignment the backend picked', async () => {
-    const user = userEvent.setup();
-    const deck = { ...ACTIVE_DECK, assignment: { id: 7, title: 'Unit 3', open: true }, open_assignments: 1 };
+    const deck = { ...ACTIVE_DECK, assignment: { id: 7, title: 'Unit 3', open: true }, open_assignments: 2 };
     apiFetch
       .mockResolvedValueOnce(deckResponse(deck))
       .mockResolvedValueOnce(CHECK_CORRECT)
       .mockResolvedValueOnce(deckResponse({ ...deck, current_number: 2 }));
-    renderWithClient(<MathProblem />);
+    renderWithClient(<MathProblem assignmentId={7} onExit={onExit} />);
     await findQuestion(1, 3);
-    // The card names the assignment; with only one open there's no list to go back to.
+    expect(apiFetch).toHaveBeenCalledWith('/deck/?today=2026-07-20&assignment=7');
     expect(screen.getByText('Unit 3')).toHaveClass('math-problem-assignment');
-    expect(screen.queryByRole('button', { name: 'Back to assignments' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Exit assignment' })).toBeInTheDocument();
 
     await user.type(screen.getByRole('textbox'), '4');
     await user.click(screen.getByRole('button', { name: /submit|check/i }));
@@ -780,6 +731,20 @@ describe('MathProblem — assignment decks', () => {
     const urls = apiFetch.mock.calls.map(([url]) => url);
     expect(urls).toContain('/deck/check/?today=2026-07-20&assignment=7');
     expect(urls).toContain('/deck/advance/?today=2026-07-20&assignment=7');
+    await user.click(screen.getByRole('button', { name: 'Back to assignments' }));
+    expect(onExit).toHaveBeenCalled();
+  });
+
+  it('links a finished assignment back to the Assignments page too', async () => {
+    const user = userEvent.setup();
+    const onExit = vi.fn();
+    apiFetch.mockResolvedValueOnce(deckResponse({
+      ...ACTIVE_DECK, assignment: { id: 8, title: 'Done HW', open: false }, open_assignments: 0,
+    }));
+    renderWithClient(<MathProblem assignmentId={8} onExit={onExit} />);
+    await findQuestion(1, 3);
+    await user.click(screen.getByRole('button', { name: 'Back to assignments' }));
+    expect(onExit).toHaveBeenCalledTimes(1);
   });
 
   it("offers to finish the assignment now once today's share is done", async () => {
@@ -796,11 +761,11 @@ describe('MathProblem — assignment decks', () => {
     await findQuestion(5, 12);
   });
 
-  it("falls back to the practice page when the assignment isn't found", async () => {
-    const onOpenAssignment = vi.fn();
+  it("goes back to the Assignments page when the assignment isn't found", async () => {
+    const onExit = vi.fn();
     apiFetch.mockResolvedValueOnce(deckResponse({ error: 'Assignment not found' }, { ok: false, status: 404 }));
-    renderWithClient(<MathProblem assignmentId={99} onOpenAssignment={onOpenAssignment} />);
-    await waitFor(() => expect(onOpenAssignment).toHaveBeenCalledWith(null));
+    renderWithClient(<MathProblem assignmentId={99} onExit={onExit} />);
+    await waitFor(() => expect(onExit).toHaveBeenCalled());
     expect(screen.queryByText(/Error:/)).not.toBeInTheDocument();
   });
 

@@ -426,8 +426,8 @@ class StudentAssignment(models.Model):
 class DailyDeck(models.Model):
     """A set of problems generated for a single day, for a single user.
 
-    A student has a default deck (`assignment` null), used while no assignment
-    is open, and one deck per assignment they open that day (see
+    A student has a review deck (`assignment` null) over all their selected
+    topics, and one deck per assignment they open that day (see
     `deck.DeckScope`).
     """
     user = models.ForeignKey(django_settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="decks")

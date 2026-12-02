@@ -1,7 +1,8 @@
 """Day-by-day deck simulation with pluggable deck-planning policies.
 
 Models what the deck view does over two weeks — one deck per open assignment
-(the default deck only while none is open), required cards planned when a deck
+(the review deck only while none is open: the simulated student never opens it
+otherwise, so assignment decks carry every review), required cards planned when a deck
 is opened, then answered card by card with the topic regraded from the day's
 answers (`srs.grade_day`), assignment progress counted, and extra cards added —
 on top of the real `practice` and `srs` functions. A *policy* decides how a
@@ -137,7 +138,9 @@ def _share(a, day, reviews):
 def build_deck(pol, a, day, reviews, assigned, today, planned_today):
     """Plan a deck when it's opened: `(queue, review_topics)`.
 
-    `a` is the deck's assignment, or None for the default deck.
+    `a` is the deck's assignment, or None for the review deck. Every simulated
+    topic comes from one teacher's assignments, so an assignment's deck may
+    review any of them (`deck._prior_assigned_topics`).
     """
     due = {t: r for t, r in reviews.items() if r["due"] is not None and r["due"] <= day}
     lapsed = {t: r["ease"] for t, r in due.items() if r["reps"] == 0 and r["failed_on"] == day - 1}

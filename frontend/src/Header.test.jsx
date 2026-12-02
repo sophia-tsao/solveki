@@ -8,21 +8,31 @@ describe('Header', () => {
   it('marks the current page button as active', () => {
     render(<Header currentPage="settings" linkClicked={() => {}} />);
     expect(screen.getByRole('button', { name: 'Settings' })).toHaveClass('active');
-    expect(screen.getByRole('button', { name: 'Practice' })).not.toHaveClass('active');
+    expect(screen.getByRole('button', { name: 'Review' })).not.toHaveClass('active');
+    // There's no Practice page: assignments open from Assignments.
+    expect(screen.queryByRole('button', { name: 'Practice' })).not.toBeInTheDocument();
   });
 
   it('calls linkClicked with the target page key', async () => {
     const linkClicked = vi.fn();
     const user = userEvent.setup();
-    render(<Header currentPage="math" linkClicked={linkClicked} />);
+    render(<Header currentPage="review" linkClicked={linkClicked} />);
     await user.click(screen.getByRole('button', { name: 'Available Courses' }));
     expect(linkClicked).toHaveBeenCalledWith('courses');
+  });
+
+  it('navigates to the review deck', async () => {
+    const linkClicked = vi.fn();
+    const user = userEvent.setup();
+    render(<Header currentPage="review" linkClicked={linkClicked} />);
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    expect(linkClicked).toHaveBeenCalledWith('review');
   });
 
   it('navigates to the dashboard', async () => {
     const linkClicked = vi.fn();
     const user = userEvent.setup();
-    render(<Header currentPage="math" linkClicked={linkClicked} />);
+    render(<Header currentPage="review" linkClicked={linkClicked} />);
     await user.click(screen.getByRole('button', { name: 'Dashboard' }));
     expect(linkClicked).toHaveBeenCalledWith('dashboard');
   });

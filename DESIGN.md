@@ -7,7 +7,8 @@ documents the API for manual QA.
 
 Every user chooses a **role** once at sign-up — *student* or *teacher* — which
 decides which half of the app they see. Students practice, take a diagnostic to
-onboard, and complete teacher assignments; teachers create classes, author
+onboard, complete teacher assignments, and review all their topics on a
+separate Review deck; teachers create classes, author
 assignments, and track student progress. See [Roles, classes, and
 assignments](#roles-classes-and-assignments).
 
@@ -99,9 +100,9 @@ or key and audit traffic.
   generator code has no database or clock access, so it is unit-tested on its
   own. Solutions never leave the server until a card's attempts run out.
 - **Privacy services.** Secret Manager, Cloud KMS and the audit log bucket
-  back `privacy.py`. They're built on the `student-privacy` branch but not yet
-  provisioned in production (see [Implementation status](#implementation-status));
-  in local dev and CI the keys fall back to values derived from `SECRET_KEY`.
+  back `privacy.py`. They have been live in production since 2026-11-30 (see
+  [Implementation status](#implementation-status)). In local dev and CI the
+  keys fall back to values derived from `SECRET_KEY`.
 - **Local dev** swaps the managed pieces for local ones: Vite on `:5173`,
   `runserver` on `:8000`, and SQLite unless `DATABASE_URL` is set. See
   [Deployment](#deployment) for the production services and the
@@ -194,8 +195,8 @@ sequenceDiagram
   hash of the email for the audited support lookup. Nothing else from the token
   is kept: no email, name or picture. Users type their own display name at
   sign-up (see [Student privacy](#student-privacy)). Before that change, which
-  is not yet deployed, `username` was the raw `sub`, and the email and Google
-  name were copied onto the `User`. The token itself is **not stored or logged**; it's dropped once the request
+  was deployed on 2026-11-30, `username` was the raw `sub`, and the email and
+  Google name were copied onto the `User`. The token itself is **not stored or logged**; it's dropped once the request
   ends. Steps 10–11 fetch Google's public keys only, and that response is
   cached (`cachecontrol`), so Google learns nothing about the user from it.
 - **Step 12: what Solveki keeps.** A normal Django session: a random
@@ -210,8 +211,8 @@ sequenceDiagram
 Google token for an admin to use. The ID token is only good for logging in to
 Solveki, and only until it expires about an hour later. Anyone who captured one
 (say, from a request body) could replay it to `/auth/google/` in that window,
-so request bodies must never be logged. What actually reveals student data
-today is not a Google token but:
+so request bodies must never be logged. Before the student-privacy rollout
+(2026-11-30), what actually revealed student data was not a Google token but:
 
 1. **The database.** `auth_user` holds every student's email and real name in
    plain text, readable from the Neon console, a `DATABASE_URL` connection, any
@@ -224,8 +225,13 @@ today is not a Google token but:
    can't forge a login by itself, but it signs every other signed value, and
    it would forge sessions outright if they moved to signed cookies.
 
-None of these reads leaves a trail inside Solveki. See [Student
-privacy](#student-privacy) for the approved design that closes these gaps.
+None of these reads left a trail inside Solveki. [Student
+privacy](#student-privacy) describes the design that closes these gaps. The
+rollout closed the first one: `auth_user` no longer holds emails or names, and
+`SECRET_KEY` now comes from Secret Manager. Two gaps remain. Copies made before
+the migration (Neon branches and point-in-time history) still hold the old
+plain text until they're purged. Live sessions (item 2) are still stored in
+plain text. See [Implementation status](#implementation-status).
 
 The SPA sends the session cookie cross-origin, so
 `CORS_ALLOW_CREDENTIALS = True`; the allowed origins and cookie flags are
@@ -274,7 +280,7 @@ the same way every view calls `_require_auth`.
   the per-user config that `Settings.load(user)` provisions on demand rather than
   living on a separate profile.
 - **DailyDeck** — per user + date + `assignment` (null for the student's
-  default deck; see "Which deck" below); `problems` (JSON list of `{problem, solution,
+  review deck; see "Which deck" below); `problems` (JSON list of `{problem, solution,
   topic_id, kind}`), `current_index`, `attempts`, and `needs_regen`. `kind` is
   `required`, `pool` or `extra` (see "Deck sizing" below). `attempts` counts
   wrong answers on the current card (reset when the card changes), so the
@@ -322,7 +328,7 @@ Student privacy adds three more (see [Student privacy](#student-privacy)):
 | POST | `auth/test-login/` | `test_login` (E2E only; 404 unless `ENABLE_TEST_LOGIN`) |
 | POST | `auth/logout/` | `logout_view` |
 | DELETE | `auth/delete/` | `delete_account` |
-| GET | `deck/` | `get_deck` (`?assignment=<id>` picks an assignment's deck; see "Which deck") |
+| GET | `deck/` | `get_deck` (`?assignment=<id>` picks an assignment's deck, `?review=1` the review deck; see "Which deck") |
 | POST | `deck/advance/` | `advance_deck` |
 | POST | `deck/check/` | `check_answer` (grades an answer; the deck payload never carries the solution) |
 | GET | `deck/test-solution/` | `test_solution` (E2E only; 404 unless `ENABLE_TEST_LOGIN`) |
@@ -455,8 +461,9 @@ out, so they don't spend their first week on it.
 **It keeps assignments from being one-and-done.** In a typical class, an
 assignment is done once and forgotten. Here an assignment adds its topics to
 the student's own practice, so the same engine keeps bringing them back after
-the due date. A teacher who assigned linear equations in September still has
-them reviewed, at a rate set by each student's results, in November.
+the due date: as reviews mixed into that teacher's later assignments, and on
+the student's Review deck. A teacher who assigned linear equations in September
+still has them reviewed, at a rate set by each student's results, in November.
 
 **The schedule doubles as a mastery signal.** A topic's interval and ease say
 how well a student holds it over time, which a one-day score can't. "Due back
@@ -560,7 +567,7 @@ flowchart LR
         P1["Selected topics<br/>from the diagnostic,<br/>assignments, own picks"]
         P2["Sort by due date<br/>most overdue first<br/>new topic = due today"]
         P3["Required cards first<br/>assignment share,<br/>due reviews, lapses"]
-        P4["Pool cards fill the rest<br/>more for overdue topics<br/>default deck only"]
+        P4["Pool cards fill the rest<br/>more for overdue topics<br/>none in an open<br/>assignment's deck"]
         P1 --> P2 --> P3 --> P4
     end
 
@@ -575,7 +582,7 @@ flowchart LR
     subgraph Grade["3#nbsp;·#nbsp;Grade#nbsp;the#nbsp;day"]
         direction TB
         G1["First answer today<br/>snapshots the topic's<br/>morning schedule"]
-        G2["Accuracy of all<br/>today's answers<br/>new topic: last 5 only"]
+        G2["Accuracy of all<br/>today's answers<br/>new or lapsed topic:<br/>last 5 only"]
         G3["One grade per topic<br/>per day, redone<br/>after every answer"]
         G1 --> G2 --> G3
     end
@@ -583,9 +590,9 @@ flowchart LR
     subgraph Schedule["4#nbsp;·#nbsp;Schedule#nbsp;next#nbsp;review"]
         direction TB
         S1["90%+: interval × ease<br/>75%+: interval × ease<br/>60%+: interval × 1.2<br/>below 60%: 1 day<br/>early pass: no change"]
-        S2["Assignment done at 85%+<br/>at least 6 days"]
+        S2["Finished an assignment<br/>at 85%+ accuracy?<br/>next review in 6+ days"]
         S3["due_date =<br/>today + interval<br/>at most 365 days"]
-        L1["Struggling today?<br/>extra card, back to 2<br/>Tomorrow: back to 1"]
+        L1["Still struggling today?<br/>one more card,<br/>2 cards later<br/>Failed the day?<br/>due again tomorrow"]
         S1 --> S2 --> S3 -.-> L1
     end
 
@@ -627,34 +634,34 @@ the comparison below).
 
 Each stored card has a `kind`:
 
-- **required** — planned at the start of the day by `_required_plan` /
-  `practice.plan_required`, and placed first:
-  - *assignment cards*: each open assignment spreads its remaining cards over
-    the days until it's due (`practice.assignment_cards`), at least 4 per topic
-    practised (with one or two cards a single slip is half the evidence). Topics
-    not answered yet come first, so each gets a turn before any repeats, then
-    the shakiest; a topic that's failing still comes back as a due review. Two
-    assignments sharing a topic take the larger share, since a card counts
-    toward both;
-  - *assignment-topic reviews*: a due topic from any of the student's
-    assignments gets `20 / ease` cards (8 at the starting ease, 15 at the
-    floor), so a topic the student struggles with gets more practice;
-  - *lapses*: a selected topic that lapsed yesterday gets its review ahead of
-    the rest.
+- **required** — planned at the start of the day by `_required_plan`, and
+  placed first. What it holds depends on the deck:
+  - in an open assignment's deck, *assignment cards*: the assignment spreads
+    its remaining cards over the days until it's due
+    (`practice.assignment_cards`), at least 4 per topic practised (with one or
+    two cards a single slip is half the evidence). Topics not answered yet
+    come first, so each gets a turn before any repeats, then the shakiest; a
+    topic that's failing still comes back as a due review. After them come
+    *reviews* of the due topics the same teacher assigned before, all within
+    the assignment's card budget (below);
+  - in the review deck (`practice.plan_required`), *assignment-topic reviews*:
+    a due topic from any of the student's assignments gets `20 / ease` cards
+    (8 at the starting ease, 15 at the floor), so a topic the student
+    struggles with gets more practice; and *lapses*: a selected topic that
+    lapsed yesterday gets its review ahead of the rest. The review deck
+    carries no assignment's cards; those stay in the assignment's own deck.
 
-  In the default deck the required total is capped at 80 cards: assignment
-  cards always fit; yesterday's lapses get their full review if it fits, else
-  5 cards, never past a hard ceiling of 100; other reviews share what's left,
-  lowest ease first, and any that don't fit stay due until tomorrow. An open
-  assignment's deck is planned within the assignment's card budget instead
-  (below).
-- **pool** — the student's own practice, filling the deck up to
+  In the review deck the required total is capped at 80 cards: yesterday's
+  lapses get their full review if it fits, else 5 cards, never past a hard
+  ceiling of 100; other reviews share what's left, lowest ease first, and any
+  that don't fit stay due until tomorrow.
+- **pool** — the student's own practice on every selected topic, filling the deck up to
   `questions_per_day` after the required cards. `_generate_problems` weights how
   much of the pool each selected topic gets by *how overdue* it is
   (`_due_weight`): every topic keeps at least one slot (a variety floor) and the
   rest are split by weight with the largest-remainder method, preferring topics
   not already in the deck. So a self-directed student's deck size is still their
-  setting. Only the default deck and a finished assignment's "practice again"
+  setting. Only the review deck and a finished assignment's "practice again"
   deck take pool cards (`_takes_pool`); an open assignment's deck doesn't.
 - **extra** — added one at a time during the day by `_add_practice`, right
   after the next card, when an answer shows the topic needs more today:
@@ -663,7 +670,8 @@ Each stored card has a `kind`:
     cards — one right answer isn't enough practice on a new topic;
   - a known topic graded below a normal pass on fewer than 4 cards gets more
     (a *confirming* card), so one slip on a lone card can't reset it;
-  - an assignment due today that still needs cards keeps adding them.
+  - in its own deck, an assignment due today that still needs cards keeps
+    adding them.
 
   Extras stop when the deck shows 80 cards, or, in an assignment's deck, at its
   budget.
@@ -679,18 +687,23 @@ them without regenerating.
 
 An assignment of N cards never puts more than `practice.max_cards(N)` =
 ⌈1.5·N⌉ cards in front of the student in its own decks, over its whole life
-and on any topic (`StudentAssignment.deck_answered` counts them). While an
-assignment is open, its deck is the only one the practice page shows, so it
-also has to carry the student's reviews of older topics, or they'd go
-undone. `_assignment_deck_plan` / `practice.plan_assignment_deck` fill it in
-priority order:
+and on any topic (`StudentAssignment.deck_answered` counts them). Every
+assignment's deck is a mix of its own topics and reviews of the topics the
+same teacher assigned before, so a student who only ever opens their
+assignments still reviews the earlier units, and the teacher's later
+assignments carry the retention of the earlier ones. `_assignment_deck_plan` /
+`practice.plan_assignment_deck` fill it in priority order:
 
 1. **The assignment's own share** (`practice.assignment_cards`). An own topic
    that's due gets at least a review's worth (a lapse, 5 cards). These count
    toward the assignment, so they never take room from reviews it would
    otherwise have.
-2. **Reviews of the student's other due topics**, a 4-card session each (a
-   lapse, 5 cards), most at risk of being forgotten first
+2. **Reviews of the teacher's earlier topics**: the due topics of every other
+   assignment from the same teacher that reached the student no later than
+   this one, done or open (`_prior_assigned_topics`). Topics the student
+   picked themselves, and other teachers' topics, aren't reviewed here; the
+   student's Review deck (see "Which deck") covers those. Each gets a 4-card
+   session (a lapse, 5 cards), most at risk of being forgotten first
    (`practice.review_urgency`: yesterday's lapses, then days overdue ÷
    interval, then lowest ease). Reviews may use what the assignment doesn't
    still need, but never more than ¾ of the extra 0.5·N over its life
@@ -713,7 +726,10 @@ cards leave the deck; reviews already planned stay.
 
 **How the rule was chosen.** The simulation (above) was extended to one deck
 per open assignment, multi-topic and overlapping assignments, and a backlog
-of 20 older topics, then run over several candidate policies. With the
+of 20 older topics from one teacher's earlier assignments (the topics an
+assignment's deck reviews), then run over several candidate policies. The
+simulated student never opens the review deck while an assignment is open, so
+these numbers are the worst case for reviews. With the
 backlog, two weeks, averaged over every teacher pattern and student:
 
 | Policy | Over 1.5·N | C3 misses | Topics overdue at the end | Mean days late | Recall at the end | Cards/day | Strugglers at max |
@@ -779,7 +795,12 @@ below) so later recomputes keep the lift.
 `tests/test_srs.py` unit-tests the pure algorithm (including the accuracy tiers);
 `tests/test_practice.py` the deck-sizing and completion rules;
 `tests/test_srs_integration.py` covers the deck-layer wiring (due ordering,
-grading, the once-per-day rule) end to end; `tests/test_deck_simulation.py`
+grading, the once-per-day rule) end to end; `tests/test_classes_assignments.py`
+covers the decks themselves: an assignment's share and card budget, which
+earlier topics its reviews come from (the same teacher's, assigned before;
+not the student's own picks or another teacher's), and the review deck
+(reachable with assignments open, every selected topic, no assignment share,
+answers still counting toward open assignments); `tests/test_deck_simulation.py`
 checks the design constraints over simulated weeks.
 
 ## The onboarding diagnostic
@@ -879,35 +900,43 @@ Opening an assignment (`POST /assignments/<id>/play/`, `play_assignment`) checks
 the student is assigned it, re-runs the start (a no-op unless they were assigned
 before topics were added on assign), builds or tops up the assignment's deck
 for today, and returns `{ "goto": "practice", "assignment_id" }` so the client
-opens the practice page on that deck (`#/math/<id>`).
+opens that deck (`#/math/<id>`). The Assignments page is the only way into an
+assignment's deck.
 
 ### Which deck
 
-A student has one deck per day for each assignment they open, plus a default
-deck (`DeckScope` in `views/deck.py`). Which one the practice page shows
-(`_request_scope`):
-
-- **no assignment open** (none assigned, or all done or past due without late
-  work): the default deck — the student's own practice, as above;
-- **one open**: its deck, straight away;
-- **several open**: no deck; `GET /deck/` returns `{"choose": [...]}`, the open
-  assignments soonest due first, and the student picks one (`?assignment=<id>`).
-  The Assignments page opens a specific one the same way.
+A student has one deck per day for each assignment they open, plus a
+**review deck** (`DeckScope` in `views/deck.py`). The review deck is separate
+from assignments: it's the student's own review of every topic they've
+selected, whether a teacher assigned it, the diagnostic picked it, or they
+chose it themselves. It holds due reviews of assigned topics and yesterday's
+lapses as required cards, then pool practice up to `questions_per_day`,
+weighted toward the most overdue topics. It never carries an assignment's
+share. The **Review** page, the student's home page, opens it (`?review=1`);
+the Assignments page opens an assignment's deck (`?assignment=<id>`). The
+client always names one of the two. A request that names neither still gets
+a deck (`_request_scope`), for API clients: with no assignment open (none
+assigned, or all done or past due without late work), the review deck; with
+one open, its deck; with several, no deck, but `{"choose": [...]}`, the open
+assignments soonest due first.
 
 An open assignment's deck holds *its* share of today (other open assignments'
-cards stay in their own decks), plus the student's due reviews and extra
-practice, all within the assignment's card budget (see "An assignment's card
-budget"); it takes no pool practice, so `questions_per_day` doesn't apply. A
+cards stay in their own decks), mixed with due reviews of the topics the same
+teacher assigned before and extra practice, all within the assignment's card
+budget (see "An assignment's card budget"); it takes no pool practice, so
+`questions_per_day` doesn't apply. A
 finished assignment's deck ("Practice again") is pool practice on just its
 topics, up to `questions_per_day`, with no required cards. The payload of an
 assignment's deck names it (`assignment`, with `open` false when it's done) and
-counts the open ones (`open_assignments`), which tells the client where its
-exit button leads: the list with several open, the Assignments page when it's
-the only one open, otherwise the practice page; the client keeps sending `?assignment=` on that deck, so
-a student who finishes the only open assignment mid-deck stays on it.
+counts the open ones (`open_assignments`); the client shows its title on each
+card and a "Back to assignments" button to the Assignments page, and keeps
+sending `?assignment=` on that deck, so a student who finishes the assignment
+mid-deck stays on it. The review deck's payload carries `review: true` and
+`open_assignments`.
 
 Grading doesn't depend on the deck. A card counts toward the topic's day grade
-and every open assignment on its topic, whichever deck it's in, and the
+and every open assignment on its topic, whichever deck it's in (so reviewing an
+assigned topic on the Review page also moves that assignment along), and the
 required plan subtracts cards already answered on a topic today, so a review
 done in one deck isn't asked for again in the next one built. The dashboard's
 practice record sums the decks opened that day.
@@ -915,8 +944,9 @@ practice record sums the decks opened that day.
 From there the assigned topics are practised like the rest of the student's
 topics: the same two-attempt UI, the same `_grade_topic` SM-2 grading and
 once-per-day rule. What differs is dose: assignment topics get their share of
-the teacher's cards each day and `20 / ease` cards when due for review, where
-the student's own topics share their `questions_per_day`.
+the teacher's cards each day and, when due, a review in the teacher's later
+assignments (and `20 / ease` cards on the review deck), where the student's own
+topics share the review deck's `questions_per_day`.
 
 ### Teacher analytics
 
@@ -968,10 +998,9 @@ Proficiency bands follow `TopicReview.interval`: `<= 1` → New, `< 6` → Learn
 
 ## Student privacy
 
-> **Status: approved 2026-11-15. Application code written, not yet deployed.**
-> See [Implementation status](#implementation-status) for what's built and
-> what's left. Until the [rollout](#rollout) is done, production still behaves
-> as described in [Authentication](#authentication). The school-facing summary
+> **Status: approved 2026-11-15. Deployed to production 2026-11-30 ([rollout](#rollout)
+> steps 1–3).** See [Implementation status](#implementation-status) for what's
+> live and what's left (steps 4–5, sessions, and alerts). The school-facing summary
 > is [docs/student-privacy-for-schools.md](docs/student-privacy-for-schools.md).
 > Keep both documents' "in place / planned" status in step as items ship.
 
@@ -1219,7 +1248,8 @@ client IP hash alongside makes an unusual session easy to spot.
 
 ### Implementation status
 
-Built on the `student-privacy` branch (not yet deployed):
+Merged to `main` and live in production since 2026-11-30 (Cloud Run revision
+`solveki-backend-00024`, with the frontend on Vercel):
 
 - **`myapp/privacy.py`** holds all of it:
   - `login_key` and `email_lookup_key`: HMACs under `IDENTITY_PEPPER`, kept
@@ -1251,12 +1281,25 @@ Built on the `student-privacy` branch (not yet deployed):
 
 Still to do:
 
-- [Rollout](#rollout) steps 1, 3 and 5: infrastructure, the migration job,
-  and the purge of Neon history;
+Rollout done (2026-11-30):
+
+- **Step 1, infrastructure.** The Cloud KMS key `display-names` (key ring
+  `solveki`, `us-central1`) is usable only by the Cloud Run service account.
+  `IDENTITY_PEPPER` and `SECRET_KEY` are Secret Manager secrets. Data Access
+  audit logs are on for KMS and Secret Manager. The `name-reveal-audit` log
+  bucket is locked with 400-day retention, and a sink routes `name_reveal`
+  lines into it.
+- **Step 2, code.** Deployed with both read paths.
+- **Step 3, migration.** The `privacy-migrate` Cloud Run job ran once for real.
+  It hashed 5 usernames, scrubbed 32 accounts and created the wrapped name key.
+  The job is left set to `--dry-run`.
+
+- [Rollout](#rollout) step 4: removing the plain-text fallback for students,
+  now that the migration has run;
+- rollout step 5: purging Neon branches and point-in-time history from before
+  the migration, which still hold the old plain-text names and emails;
 - section 6 (sessions);
-- the log-based alerts and the separate key project from section 2;
-- removing the plain-text fallback for students (rollout step 4) once the
-  migration has run.
+- the log-based alerts and the separate key project from section 2.
 
 ### A stronger option for later: teacher-held keys
 
@@ -1292,7 +1335,14 @@ page by editing the URL — and the backend enforces the same on every endpoint.
   backend-sent `learn_more_url` in a new tab, on both the question face and
   the wrong-answer face. Course selection is in `CourseList.jsx` / `CourseBar.jsx`;
   `Dashboard.jsx`; the onboarding `Diagnostic.jsx`; `Assignments.jsx` (opening an
-  assignment just routes to the practice page; its topics are already in the deck); `StudentClasses.jsx`.
+  assignment routes to its deck; its topics are already in the student's selection); `StudentClasses.jsx`.
+  The student top bar has Review · Dashboard · Available Courses · Classes ·
+  Assignments · Settings; there is no Practice page. Review (`#/review`) is the
+  student's home page and shows `MathProblem` on the review deck. An
+  assignment's deck is `MathProblem` with an `assignmentId` (`#/math/<id>`),
+  opened only from Assignments, which stays highlighted in the top bar; its
+  "Back to assignments" button returns there. A bare `#/math` (an old link)
+  lands on Review.
 - **Teacher pages.** The top bar has Overview · Classes · Assignments · Guide ·
   Settings; detail pages carry breadcrumbs back to where they belong.
   - `TeacherOverview.jsx` (Overview): KPI tiles, Needs attention, Due soon, Topics
@@ -1319,7 +1369,11 @@ Auth helpers (including the `apiFetch` credentialed wrapper) live in `auth.js`.
 ## Testing
 
 Three layers. Backend unit tests (`backend/myapp/tests/`) and frontend unit
-tests (Vitest, colocated `*.test.jsx`) cover units in isolation. A Playwright
+tests (Vitest, colocated `*.test.jsx`) cover units in isolation; for the
+decks, see [Tests](#tests) under spaced repetition, and on the frontend
+`MathProblem.test.jsx` (the review deck and assignment decks) and
+`App.test.jsx` (routing: Review as the student home, assignment decks opened
+from Assignments). A Playwright
 end-to-end suite (`frontend/e2e/`) drives a real browser through the built SPA
 against a live Django API, covering the login gate, topic selection, the daily
 deck flow, and settings. Since Google OAuth can't run headless, E2E auth goes

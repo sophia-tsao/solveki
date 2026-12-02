@@ -6,10 +6,10 @@ test.describe('authentication gate', () => {
     await resetUser(page);
   });
 
-  test('authenticated user lands on the Practice page', async ({ page }) => {
+  test('authenticated user lands on the Review page', async ({ page }) => {
     await page.goto('/');
     // The header nav only renders when logged in.
-    await expect(page.getByRole('button', { name: 'Practice' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Review', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Available Courses' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Settings' })).toBeVisible();
   });
@@ -23,7 +23,7 @@ test.describe('authentication gate', () => {
     await expect(
       page.getByRole('main').getByRole('button', { name: 'Log in / Register' })
     ).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Practice' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Review', exact: true })).toHaveCount(0);
   });
 });
 
@@ -38,7 +38,7 @@ test.describe('unauthenticated visitor', () => {
       page.getByRole('main').getByRole('button', { name: 'Log in / Register' })
     ).toBeVisible();
     // No app nav for anonymous users.
-    await expect(page.getByRole('button', { name: 'Practice' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Review', exact: true })).toHaveCount(0);
   });
 
   test('the login CTA reveals the Google sign-in view', async ({ page }) => {

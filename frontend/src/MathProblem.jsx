@@ -6,7 +6,6 @@ import './MathProblem.css';
 import MathProblemDisplay from './MathProblemDisplay.jsx'
 import MathProblemResponse from './MathProblemResponse.jsx'
 import SolutionSteps from './SolutionSteps.jsx';
-import AssignmentChooser from './AssignmentChooser.jsx';
 import { apiFetch, localDay } from './auth.js';
 import { createLogger } from './logger.js';
 
@@ -171,23 +170,20 @@ function Confetti() {
   );
 }
 
-// The deck the practice page shows depends on the student's open assignments
-// (see deck.DeckScope): with none, their default deck; with one, its deck; with
-// several, a list to pick from (`onOpenAssignment`). `assignmentId` (from the
-// route) opens a specific assignment's deck, open or done. `onExit` leaves an
-// assignment's deck when the practice page would only reopen it.
-function MathProblem({ assignmentId = null, onOpenAssignment, onExit }) {
+// A deck of cards (see deck.DeckScope). With `assignmentId` (from the route,
+// opened from the Assignments page) it's that assignment's deck, open or done;
+// without it, the Review page's review deck: every topic the student has
+// selected, assigned or not. `onExit` leaves an assignment's deck, back to the
+// Assignments page.
+function MathProblem({ assignmentId = null, onExit }) {
   const [problem, setProblem] = useState(null);
   const [topicName, setTopicName] = useState(null);
   const [learnMoreUrl, setLearnMoreUrl] = useState(null);
   const [currentNumber, setCurrentNumber] = useState(null);
   const [total, setTotal] = useState(null);
-  const [status, setStatus] = useState('loading'); // loading | active | no_topics | completed | choose
-  const [choices, setChoices] = useState([]); // the open assignments, when status is 'choose'
-  // The assignment ({ id, title, open }) whose deck this is, or null for the default
-  // deck, and how many assignments are open (to offer a way back to the list).
+  const [status, setStatus] = useState('loading'); // loading | active | no_topics | completed
+  // The assignment ({ id, title, open }) whose deck this is, or null for the review deck.
   const [deckAssignment, setDeckAssignment] = useState(null);
-  const [openAssignments, setOpenAssignments] = useState(0);
   // On a finished assignment deck: cards the assignment still needs on later
   // days, which the student can choose to do now (see finishNow). 0 for none.
   const [cardsLeft, setCardsLeft] = useState(0);
@@ -225,14 +221,7 @@ function MathProblem({ assignmentId = null, onOpenAssignment, onExit }) {
   // the day-rollover refetch on refocus, a reload of the completed screen, or a
   // topic change — must not, so reopening a finished deck stays quiet.
   const applyDeck = useCallback((result, { celebrating = false } = {}) => {
-    if (result.choose) {
-      log.debug(`Choosing between ${result.choose.length} open assignments`);
-      setChoices(result.choose);
-      setStatus('choose');
-      return;
-    }
     setDeckAssignment(result.assignment ?? null);
-    setOpenAssignments(result.open_assignments ?? 0);
     if (result.no_topics) {
       log.debug('Deck has no selected topics');
       setStatus('no_topics');
@@ -285,20 +274,18 @@ function MathProblem({ assignmentId = null, onOpenAssignment, onExit }) {
   // day because the deck resets at the user's midnight, not the server's UTC one.
   const [day, setDay] = useState(localDay);
 
-  // Once a deck is showing, every call names its assignment, so the student
-  // stays on it even if it's the one open assignment that just got finished.
-  const scopeId = assignmentId ?? deckAssignment?.id ?? null;
-  const scopeParam = scopeId != null ? `&assignment=${scopeId}` : '';
+  // Every call names its deck: the assignment's, or the review deck. The
+  // backend would otherwise pick one from the open assignments.
+  const scopeParam = assignmentId != null ? `&assignment=${assignmentId}` : '&review=1';
   // The current card's key for the saved last answer (see saveLastAnswer). A
   // ref so applyDeck, defined above, reads the current deck rather than a stale one.
   const cardKeyRef = useRef(null);
-  cardKeyRef.current = (number) => answerCardKey(day, scopeId, number);
+  cardKeyRef.current = (number) => answerCardKey(day, assignmentId, number);
 
   const deckQuery = useQuery({
     queryKey: ['deck', day, assignmentId],
     queryFn: async () => {
-      const scope = assignmentId != null ? `&assignment=${assignmentId}` : '';
-      const response = await apiFetch(`/deck/?today=${day}${scope}`);
+      const response = await apiFetch(`/deck/?today=${day}${scopeParam}`);
       if (!response.ok) {
         const err = new Error(`HTTP error! Status: ${response.status}`);
         err.status = response.status;
@@ -321,16 +308,16 @@ function MathProblem({ assignmentId = null, onOpenAssignment, onExit }) {
 
   useEffect(() => {
     if (!deckQuery.error) return;
-    // An assignment that's gone (or never reached the student), e.g. a deck the
-    // Practice link remembered: fall back to the practice page's own deck.
-    if (deckQuery.error.status === 404 && assignmentId != null && onOpenAssignment) {
-      log.warn(`Assignment ${assignmentId} not found; opening the practice page`);
-      onOpenAssignment(null);
+    // An assignment that's gone (or never reached the student), e.g. an old
+    // link: back to the Assignments page.
+    if (deckQuery.error.status === 404 && assignmentId != null && onExit) {
+      log.warn(`Assignment ${assignmentId} not found; opening the Assignments page`);
+      onExit();
       return;
     }
     log.error('Failed to load deck:', deckQuery.error.message);
     setError(deckQuery.error.message);
-  }, [deckQuery.error, assignmentId, onOpenAssignment]);
+  }, [deckQuery.error, assignmentId, onExit]);
 
   // `outcome` reports how the card being left was answered ('correct_first' |
   // 'correct_second' | 'incorrect') so the backend can update that topic's
@@ -521,28 +508,15 @@ function MathProblem({ assignmentId = null, onOpenAssignment, onExit }) {
 
   if (status === 'loading') return null;
 
-  if (status === 'choose') {
-    return <AssignmentChooser choices={choices} onOpen={onOpenAssignment} />;
-  }
-
-  // On an assignment's cards: its title. The review deck (no assignment) has
-  // none, since the student isn't working on an assignment.
+  // On an assignment's cards: its title. The review deck has none.
   const assignmentLabel = deckAssignment && (
     <span className="math-problem-assignment">{deckAssignment.title}</span>
   );
-  // Above an assignment's deck, a way out: to the list when there are others
-  // to switch to, otherwise to the practice page's review deck (or the other
-  // open assignment). For the only open assignment the practice page would
-  // just reopen it, so it leaves to the Assignments page instead.
-  const choosing = openAssignments > 1;
-  const onlyOpen = deckAssignment?.open && !choosing;
+  // Above an assignment's deck, the way back to the Assignments page.
   const scopeBar = deckAssignment && (
     <div className="math-problem-scope">
-      <button
-        className="math-problem-scope-back"
-        onClick={() => (onlyOpen ? onExit() : onOpenAssignment(null))}
-      >
-        {choosing ? 'Back to assignments' : 'Exit assignment'}
+      <button className="math-problem-scope-back" onClick={() => onExit()}>
+        Back to assignments
       </button>
     </div>
   );

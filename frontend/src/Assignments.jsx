@@ -28,10 +28,10 @@ function Assignments({ onStarted }) {
       // The assignment's topics are already in the student's selection (added
       // when it was assigned); this builds the assignment's own deck for today
       // (its share of the cards, or practice on its topics once it's done) and
-      // sends the student to the practice page on that deck.
+      // sends the student to that deck.
       const res = await apiFetch(`/assignments/${assignmentId}/play/`, { method: 'POST' });
       if (!res.ok) throw new Error(`HTTP error! Status: ${res.status}`);
-      // Drop the cached decks so the practice page refetches the built one.
+      // Drop the cached decks so the deck page refetches the built one.
       queryClient.invalidateQueries({ queryKey: ['deck'] });
       log.info('Started assignment', assignmentId);
       onStarted(assignmentId);

@@ -117,7 +117,7 @@ class FinishNowTests(TestCase):
         self.assertNotIn("cards_left", data)
 
     def test_needs_an_open_assignment(self, _gen):
-        # With none open, the default deck has no assignment to finish.
+        # With none open, the review deck has no assignment to finish.
         self.assertEqual(self.client.post("/deck/finish-now/").status_code, 400)
         self._assign(days_until_due=2)
         # Nor does a completed one.

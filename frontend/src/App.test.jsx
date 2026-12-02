@@ -13,12 +13,19 @@ vi.mock('./logger.js', () => ({
   createLogger: () => ({ debug() {}, info() {}, warn() {}, error() {} }),
 }));
 vi.mock('./MathProblem.jsx', () => ({
-  default: ({ assignmentId, onOpenAssignment }) => (
+  default: ({ assignmentId, onExit }) => (
     <div>
-      math-page
-      <span>deck-{assignmentId ?? 'none'}</span>
-      <button onClick={() => onOpenAssignment(7)}>open-deck-7</button>
-      <button onClick={() => onOpenAssignment(null)}>back-to-list</button>
+      deck-page
+      <span>deck-{assignmentId ?? 'review'}</span>
+      {onExit && <button onClick={onExit}>exit-deck</button>}
+    </div>
+  ),
+}));
+vi.mock('./Assignments.jsx', () => ({
+  default: ({ onStarted }) => (
+    <div>
+      assignments-page
+      <button onClick={() => onStarted(7)}>open-deck-7</button>
     </div>
   ),
 }));
@@ -60,7 +67,7 @@ vi.mock('./Header.jsx', () => ({
   default: ({ currentPage, linkClicked }) => (
     <div>
       <span>header-on-{currentPage}</span>
-      {['math', 'dashboard', 'courses', 'settings'].map((p) => (
+      {['review', 'assignments', 'dashboard', 'courses', 'settings'].map((p) => (
         <button key={p} onClick={() => linkClicked(p)}>
           go-{p}
         </button>
@@ -95,8 +102,8 @@ describe('App — auth gate', () => {
   it('shows the app shell once authenticated', async () => {
     fetchMe.mockResolvedValue(AUTHED);
     renderWithClient(<App />);
-    expect(await screen.findByText('header-on-math')).toBeInTheDocument();
-    expect(screen.getByText('math-page')).toBeInTheDocument();
+    expect(await screen.findByText('header-on-review')).toBeInTheDocument();
+    expect(screen.getByText('deck-review')).toBeInTheDocument();
   });
 
   it('falls back to logged-out when the session check fails', async () => {
@@ -110,7 +117,7 @@ describe('App — auth gate', () => {
     const user = userEvent.setup();
     renderWithClient(<App />);
     await user.click(await screen.findByText('do-login'));
-    expect(await screen.findByText('header-on-math')).toBeInTheDocument();
+    expect(await screen.findByText('header-on-review')).toBeInTheDocument();
   });
 
   it('sends a brand-new user to the role picker after login', async () => {
@@ -150,47 +157,63 @@ describe('App — routing', () => {
     expect(await screen.findByText('settings-page')).toBeInTheDocument();
   });
 
-  it('defaults to the math page for an unknown hash', async () => {
+  it('opens the review deck from the Review link', async () => {
+    fetchMe.mockResolvedValue(AUTHED);
+    const user = userEvent.setup();
+    renderWithClient(<App />);
+    await user.click(await screen.findByText('go-dashboard'));
+    await user.click(screen.getByText('go-review'));
+    expect(await screen.findByText('header-on-review')).toBeInTheDocument();
+    expect(screen.getByText('deck-review')).toBeInTheDocument();
+    expect(window.location.hash).toBe('#/review');
+  });
+
+  it('defaults to the Review page for an unknown hash', async () => {
     window.location.hash = '#/bogus';
     fetchMe.mockResolvedValue(AUTHED);
     renderWithClient(<App />);
-    expect(await screen.findByText('math-page')).toBeInTheDocument();
+    expect(await screen.findByText('deck-review')).toBeInTheDocument();
+  });
+
+  it('sends the old practice page without an assignment to Review', async () => {
+    window.location.hash = '#/math';
+    fetchMe.mockResolvedValue(AUTHED);
+    renderWithClient(<App />);
+    expect(await screen.findByText('deck-review')).toBeInTheDocument();
+    await waitFor(() => expect(window.location.hash).toBe('#/review'));
   });
 
   it('switches pages when the header requests navigation', async () => {
     fetchMe.mockResolvedValue(AUTHED);
     const user = userEvent.setup();
     renderWithClient(<App />);
-    await screen.findByText('math-page');
+    await screen.findByText('deck-page');
 
     await user.click(screen.getByText('go-dashboard'));
     expect(screen.getByText('dashboard-page')).toBeInTheDocument();
     expect(window.location.hash).toBe('#/dashboard');
   });
 
-  it("returns the Practice link to the assignment deck the student left", async () => {
+  it("opens an assignment's deck from the Assignments page, under that tab", async () => {
     fetchMe.mockResolvedValue(AUTHED);
     const user = userEvent.setup();
     renderWithClient(<App />);
-    await user.click(await screen.findByText('open-deck-7'));
+    await user.click(await screen.findByText('go-assignments'));
+    await user.click(screen.getByText('open-deck-7'));
     expect(window.location.hash).toBe('#/math/7');
-
-    await user.click(screen.getByText('go-dashboard'));
-    await user.click(screen.getByText('go-math'));
     expect(screen.getByText('deck-7')).toBeInTheDocument();
-    expect(window.location.hash).toBe('#/math/7');
+    expect(screen.getByText('header-on-assignments')).toBeInTheDocument();
 
-    // Going back to the list forgets the deck.
-    await user.click(screen.getByText('back-to-list'));
-    await user.click(screen.getByText('go-dashboard'));
-    await user.click(screen.getByText('go-math'));
-    expect(screen.getByText('deck-none')).toBeInTheDocument();
+    // Its way out goes back to the Assignments page.
+    await user.click(screen.getByText('exit-deck'));
+    expect(screen.getByText('assignments-page')).toBeInTheDocument();
+    expect(window.location.hash).toBe('#/assignments');
   });
 
   it('follows browser hashchange events (back/forward)', async () => {
     fetchMe.mockResolvedValue(AUTHED);
     renderWithClient(<App />);
-    await screen.findByText('math-page');
+    await screen.findByText('deck-page');
 
     act(() => {
       window.location.hash = '#/courses';

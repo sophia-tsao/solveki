@@ -145,7 +145,7 @@ function CourseList({ onStartDiagnostic, userId }) {
     setPendingKey(key, true);
     try {
       // Send today so the deck-tail regeneration this triggers targets the
-      // user's local day, matching the deck the practice page shows.
+      // user's local day, matching the deck the Review page shows.
       const response = await apiFetch(`/topics/${topicID}/select?today=${localDay()}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },

@@ -1,9 +1,10 @@
 import './Header.css';
 
-// Nav entries per role. Students keep the original practice-focused nav plus
-// Assignments; teachers get the class/assignment authoring and analytics pages.
+// Nav entries per role. Students get Review (every topic they've selected) and
+// Assignments (where each assignment's deck is opened); teachers get the
+// class/assignment authoring and analytics pages.
 const STUDENT_NAV = [
-  { page: "math", label: "Practice" },
+  { page: "review", label: "Review" },
   { page: "dashboard", label: "Dashboard" },
   { page: "courses", label: "Available Courses" },
   { page: "student-classes", label: "Classes" },

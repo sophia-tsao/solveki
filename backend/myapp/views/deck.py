@@ -26,10 +26,13 @@ logger = logging.getLogger(__name__)
 _OUTCOMES = frozenset(srs.CREDIT)
 
 # Every stored card has a kind (see `_visible_total`):
-#   required - assignment work and due assignment-topic or lapsed reviews,
-#              planned at the start of the day (`_required_plan`)
-#   pool     - the student's own practice, filling up to `questions_per_day`
-#              (not in an open assignment's deck, see `_takes_pool`)
+#   required - assignment work and due reviews (in an assignment's deck, of
+#              the teacher's earlier assignments; in the review deck, of
+#              assigned or lapsed topics), planned at the start of the day
+#              (`_required_plan`)
+#   pool     - the student's own practice on all their selected topics,
+#              filling up to `questions_per_day` (not in an open assignment's
+#              deck, see `_takes_pool`)
 #   extra    - added during the day: a topic still being learned, or an
 #              assignment that needs more on its last day (`_add_practice`)
 # Cards stored before kinds existed read as pool.
@@ -48,15 +51,18 @@ _MAX_ATTEMPTS = 2
 class DeckScope:
     """Which of a student's decks for the day a request is about (see `_request_scope`).
 
-    - the default deck (`assignment_id` None): the student's own practice,
-      shown while no assignment is open;
-    - an open assignment's deck: that assignment's share of today, plus the
-      student's due reviews and extra practice, all within the assignment's
-      card budget (`_assignment_deck_plan`);
+    - the review deck (`assignment_id` None): the student's own review of
+      every topic they've selected, assigned or not. It carries no
+      assignment's share; it's always available (`?review=1`), and it's what
+      the practice page shows while no assignment is open;
+    - an open assignment's deck: that assignment's share of today, mixed with
+      due reviews of the topics the same teacher assigned the student before
+      (`_prior_assigned_topics`) and extra practice, all within the
+      assignment's card budget (`_assignment_deck_plan`);
     - a closed assignment's deck (`topic_ids` set): pool practice on just its
       topics, to practice it again after it's done.
 
-    The default and closed decks fill up to the student's setting on their
+    The review and closed decks fill up to the student's setting on their
     own. Answers count the same whichever deck they're in: toward the topic's
     day grade and every open assignment on the topic.
     """
@@ -66,13 +72,13 @@ class DeckScope:
         self.topic_ids = topic_ids
 
 
-_DEFAULT_SCOPE = DeckScope()
+_REVIEW_SCOPE = DeckScope()
 
 
 def _scope_for(user, assignment_id, open_rows=None):
-    """The `DeckScope` of `assignment_id`'s deck (the default deck for None)."""
+    """The `DeckScope` of `assignment_id`'s deck (the review deck for None)."""
     if assignment_id is None:
-        return _DEFAULT_SCOPE
+        return _REVIEW_SCOPE
     if open_rows is None:
         open_rows = _open_assignments(user)
     if any(row.assignment_id == assignment_id for row, _, _ in open_rows):
@@ -87,12 +93,15 @@ def _scope_for(user, assignment_id, open_rows=None):
 def _request_scope(request):
     """The deck a deck request is for: `(scope, None)`, or `(None, response)` to send instead.
 
-    `?assignment=<id>` picks that assignment's deck, open or closed; it's a 404
-    unless the assignment has reached the student. Without it, the deck is the
-    one open assignment's, or the default deck when none is open. With several
-    open the student has to pick one, so the response lists them (`choose`).
+    `?review=1` picks the review deck, whatever is open. `?assignment=<id>`
+    picks that assignment's deck, open or closed; it's a 404 unless the
+    assignment has reached the student. Without either, the deck is the one
+    open assignment's, or the review deck when none is open. With several open
+    the student has to pick one, so the response lists them (`choose`).
     """
     user = request.user
+    if request.GET.get("review") in ("1", "true"):
+        return _REVIEW_SCOPE, None
     raw = request.GET.get("assignment")
     if raw:
         try:
@@ -104,7 +113,7 @@ def _request_scope(request):
         return _scope_for(user, assignment_id), None
     open_rows = _open_assignments(user)
     if not open_rows:
-        return _DEFAULT_SCOPE, None
+        return _REVIEW_SCOPE, None
     if len(open_rows) == 1:
         return _scope_for(user, open_rows[0][0].assignment_id, open_rows), None
     return None, JsonResponse({"choose": _assignment_choices(open_rows)})
@@ -136,12 +145,12 @@ def _assignment_choices(open_rows):
 def _scope_assignments(user, scope):
     """The open assignments whose cards `scope`'s deck carries (see `_open_assignments`).
 
-    The default deck carries any that are open (normally none: it's only shown
-    while none are); an assignment's deck carries just its own, if it's open.
+    An assignment's deck carries just its own, if it's open; the review deck
+    carries none (answers in it still count toward them, see `DeckScope`).
     """
-    rows = _open_assignments(user)
     if scope.assignment_id is None:
-        return rows
+        return []
+    rows = _open_assignments(user)
     return [r for r in rows if r[0].assignment_id == scope.assignment_id]
 
 
@@ -187,7 +196,7 @@ def _client_today(request):
     return timezone.localdate()
 
 
-def _has_topics(user, scope=_DEFAULT_SCOPE):
+def _has_topics(user, scope=_REVIEW_SCOPE):
     """True if `scope`'s deck has at least one usable topic (see `_pool_topics`)."""
     return _pool_topics(user, scope).exists()
 
@@ -204,7 +213,7 @@ def _is_open_assignment(scope):
 def _takes_pool(deck):
     """Whether `deck` fills with pool practice up to `questions_per_day`.
 
-    The default deck and a finished assignment's "practice again" deck do. A
+    The review deck and a finished assignment's "practice again" deck do. A
     deck built while its assignment was open (it has required cards) holds
     just the assignment's budgeted work, also once the assignment is done.
     """
@@ -527,7 +536,7 @@ def _effective_due_dates(user, topics, today):
     return due
 
 
-def _ordered_topics(user, today, scope=_DEFAULT_SCOPE):
+def _ordered_topics(user, today, scope=_REVIEW_SCOPE):
     """The user's selected, usable topics ordered by spaced-repetition priority.
 
     This is the one place that decides the *order* topics are reviewed in; the
@@ -638,7 +647,7 @@ def _weighted_slot_counts(rotation, due, count, today):
     return {t.id: 1 + floors[t.id] for t in rotation}
 
 
-def _generate_problems(user, count, today, existing=(), scope=_DEFAULT_SCOPE):
+def _generate_problems(user, count, today, existing=(), scope=_REVIEW_SCOPE):
     """Generate exactly `count` problems for the deck, weighted by due priority.
 
     Distinct topics come first, most-due first (so a fresh or topped-up deck has
@@ -704,48 +713,41 @@ def _generate_problems(user, count, today, existing=(), scope=_DEFAULT_SCOPE):
     return problems
 
 
-def _required_plan(user, today, scope=_DEFAULT_SCOPE):
+def _required_plan(user, today, scope=_REVIEW_SCOPE):
     """Cards each topic still needs today for assignments, reviews and lapses.
 
-    Gathers the inputs for `practice.plan_required`:
+    An open assignment's deck is planned within the assignment's card budget
+    (`_assignment_deck_plan`): its share of today, then reviews of the topics
+    the same teacher assigned before. A closed assignment's deck has no
+    required work: it's all pool practice on the assignment's topics.
 
-    - each open assignment's share of today (`practice.assignment_cards`), its
-      topics ordered not yet answered first, then shakiest (not solid, then
-      lowest ease);
+    The review deck carries no assignment's share. Its required work is the
+    input to `practice.plan_required`:
+
     - due reviews of the student's assignment topics, from any assignment;
     - selected topics that lapsed yesterday.
 
+    The rest of its selected topics come from the pool (`questions_per_day`),
+    the most overdue weighted heaviest (`_generate_problems`).
+
     Cards already answered on a topic today are subtracted, so rebuilding the
     deck mid-day doesn't ask for them again. Returns `{topic_id: cards}` in
-    priority order: assignment topics first, then lapses, then reviews. Topics
-    outside assignments otherwise come only from the pool (`questions_per_day`).
-
-    Only the assignments `scope`'s deck carries count (`_scope_assignments`).
-    A closed assignment's deck has no required work: it's all pool practice on
-    the assignment's topics. An open assignment's deck is planned within the
-    assignment's card budget instead (`_assignment_deck_plan`).
+    priority order: lapses, then reviews.
     """
     if scope.topic_ids is not None:
         return {}
     answered_today = Counter(
         AnswerRecord.objects.filter(user=user, date=today).values_list("topic_id", flat=True)
     )
-    open_rows = _scope_assignments(user, scope)
-    all_topic_ids = {tid for _, tids, _ in open_rows for tid in tids}
-    eases = dict(
-        TopicReview.objects.filter(user=user, topic_id__in=all_topic_ids).values_list("topic_id", "ease")
-    )
     if _is_open_assignment(scope):
+        open_rows = _scope_assignments(user, scope)
         if not open_rows:
             return {}
         row, topic_ids, due_at = open_rows[0]
+        eases = dict(
+            TopicReview.objects.filter(user=user, topic_id__in=topic_ids).values_list("topic_id", "ease")
+        )
         return _assignment_deck_plan(user, today, row, topic_ids, due_at, eases, answered_today)
-    assignment_plans = Counter()
-    for row, topic_ids, due_at in open_rows:
-        # A card counts toward every open assignment on its topic, so two
-        # assignments sharing a topic need the larger share, not both.
-        for tid, cards in _assignment_share(user, today, row, topic_ids, due_at, eases).items():
-            assignment_plans[tid] = max(assignment_plans[tid], cards)
 
     selected = set(
         Topic.objects.filter(selections__user=user, generator_name__isnull=False)
@@ -758,7 +760,7 @@ def _required_plan(user, today, scope=_DEFAULT_SCOPE):
     due = {
         tid: (ease, reps)
         for tid, ease, reps in TopicReview.objects.filter(
-            user=user, topic_id__in=selected | set(assignment_plans), due_date__lte=today
+            user=user, topic_id__in=selected, due_date__lte=today
         ).values_list("topic_id", "ease", "repetitions")
     }
     failed_yesterday = set(
@@ -773,7 +775,7 @@ def _required_plan(user, today, scope=_DEFAULT_SCOPE):
     }
     due_reviews = {tid: ease for tid, (ease, _) in due.items() if tid in assigned}
     due_reviews.update(lapsed)
-    plan = practice.plan_required(dict(assignment_plans), due_reviews, lapsed)
+    plan = practice.plan_required({}, due_reviews, lapsed)
     return {
         tid: cards - answered_today[tid]
         for tid, cards in plan.items() if cards > answered_today[tid]
@@ -810,22 +812,22 @@ def _assignment_deck_plan(user, today, row, topic_ids, due_at, eases, answered_t
 
     The assignment's decks hold at most `practice.max_cards` cards over its
     life (`deck_answered` counts those already stepped past). Its own topics
-    come first, a due one getting at least a review's worth. The student's
-    other due topics (selected ones, skipping any already in another open
-    assignment's deck today) get a `MIN_SESSION`-card review each, a lapse
+    come first, a due one getting at least a review's worth. Then the due
+    topics the same teacher assigned the student before
+    (`_prior_assigned_topics`), skipping any already in another open
+    assignment's deck today, get a `MIN_SESSION`-card review each, a lapse
     `LAPSE_REVIEW_CARDS`, most at risk of being forgotten first, while
     `practice.review_room` allows (`practice.plan_assignment_deck`). The rest
-    stay due until another day.
+    stay due until another day. Topics the student picked themselves, or
+    another teacher assigned, are left to the review deck (and that teacher's
+    assignments).
     """
     share = {
         tid: cards - answered_today[tid]
         for tid, cards in _assignment_share(user, today, row, topic_ids, due_at, eases).items()
     }
     own = set(topic_ids)
-    selected = set(
-        Topic.objects.filter(selections__user=user, generator_name__isnull=False)
-        .values_list("id", flat=True)
-    )
+    prior = _prior_assigned_topics(user, row)
     failed_yesterday = set(
         DailyTopicGrade.objects.filter(
             user=user, date=today - datetime.timedelta(days=1),
@@ -835,11 +837,11 @@ def _assignment_deck_plan(user, today, row, topic_ids, due_at, eases, answered_t
     elsewhere = _planned_elsewhere(user, today, row.assignment_id)
     due = {}
     for tid, ease, interval, reps, due_date in TopicReview.objects.filter(
-        user=user, topic_id__in=selected | own, due_date__lte=today
+        user=user, topic_id__in=prior | own, due_date__lte=today
     ).values_list("topic_id", "ease", "interval", "repetitions", "due_date"):
         if tid not in own and tid in elsewhere:
             continue
-        lapsed = tid in failed_yesterday and tid in selected and reps == 0
+        lapsed = tid in failed_yesterday and reps == 0
         cards = (practice.LAPSE_REVIEW_CARDS if lapsed else practice.MIN_SESSION) - answered_today[tid]
         due[tid] = (cards, practice.review_urgency(ease, interval, (today - due_date).days, lapsed))
     size = row.assignment.deck_size
@@ -851,6 +853,28 @@ def _assignment_deck_plan(user, today, row, topic_ids, due_at, eases, answered_t
         still_needed=still,
     )
     return {**plan, **reviews}
+
+
+def _prior_assigned_topics(user, row):
+    """Usable topics of the assignments `row`'s teacher gave the student before `row`.
+
+    Those are the reviews an assignment's deck mixes in: every other assignment
+    from the same teacher that reached the student (`started_at`) no later than
+    this one, open or done. One assigned at the same moment counts (a student
+    joining a class gets all its assignments at once); one assigned after
+    doesn't. An assignment that hasn't reached the student yet has no topics
+    to review.
+    """
+    since = row.started_at or timezone.now()
+    reached = StudentAssignment.objects.filter(
+        student=user, assignment__teacher_id=row.assignment.teacher_id,
+        started_at__lte=since,
+    ).exclude(assignment_id=row.assignment_id).values_list("assignment_id", flat=True)
+    return set(
+        AssignmentTopic.objects.filter(
+            assignment_id__in=list(reached), topic__generator_name__isnull=False,
+        ).values_list("topic_id", flat=True)
+    )
 
 
 def _planned_elsewhere(user, today, assignment_id):
@@ -889,7 +913,7 @@ def _required_problems(plan):
     return problems
 
 
-def _build_cards(user, today, kept, scope=_DEFAULT_SCOPE):
+def _build_cards(user, today, kept, scope=_REVIEW_SCOPE):
     """The cards that follow `kept` (already answered) in today's deck.
 
     The required work comes first, then pool practice filling the deck up to
@@ -982,7 +1006,7 @@ def _grade_topic(user, topic_id, today):
     )
 
 
-def _add_practice(user, deck, topic_id, today, scope=_DEFAULT_SCOPE):
+def _add_practice(user, deck, topic_id, today, scope=_REVIEW_SCOPE):
     """Add one more card on `topic_id` after an answer, if today's practice on it isn't enough.
 
     Three cases call for one:
@@ -1062,7 +1086,7 @@ def _budget_fits(deck, row, topic_ids, topic_id):
     )
 
 
-def _get_or_create_today_deck(user, today, scope=_DEFAULT_SCOPE):
+def _get_or_create_today_deck(user, today, scope=_REVIEW_SCOPE):
     """Return the user's deck for today in `scope`, creating a fresh one if none exists.
 
     `today` is the client's local calendar day (see `_client_today`), so the
@@ -1100,7 +1124,7 @@ def _get_or_create_today_deck(user, today, scope=_DEFAULT_SCOPE):
     return deck
 
 
-def _top_up_pool(user, deck, per_day, today, scope=_DEFAULT_SCOPE):
+def _top_up_pool(user, deck, per_day, today, scope=_REVIEW_SCOPE):
     """Append pool cards until the deck can show what `per_day` calls for.
 
     Missing cards are the `_deck_size_target` beyond what's stored, i.e. the
@@ -1217,7 +1241,7 @@ def _regenerate_deck(user, deck, today, scope):
     )
 
 
-def _deck_payload(user, deck, scope=_DEFAULT_SCOPE):
+def _deck_payload(user, deck, scope=_REVIEW_SCOPE):
     """The deck's current card (or its finished / no-topics state), and which deck it is.
 
     An assignment's deck also carries `assignment` (`{"id", "title", "open"}`,
@@ -1226,12 +1250,18 @@ def _deck_payload(user, deck, scope=_DEFAULT_SCOPE):
     student's open assignment count, so the client knows where leaving the
     deck goes: the list to pick another when there's more than one.
 
+    The review deck carries `review: True` and `open_assignments` instead, so
+    the client can point the student back to their assignments.
+
     A finished deck whose open assignment still needs cards on a later day
     carries `cards_left`, so the client can offer to finish it now
     (`finish_assignment_now`).
     """
     payload = _deck_state(user, deck, scope)
-    if deck.assignment_id is not None:
+    if deck.assignment_id is None:
+        payload["review"] = True
+        payload["open_assignments"] = len(_open_assignments(user))
+    else:
         payload["assignment"] = {
             "id": deck.assignment_id, "title": deck.assignment.title,
             "open": scope.topic_ids is None,

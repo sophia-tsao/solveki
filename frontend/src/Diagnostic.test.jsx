@@ -82,7 +82,7 @@ describe('Diagnostic', () => {
     expect(readDiagnostic(USER_ID)?.status).toBe('completed');
 
     await user.click(screen.getByRole('button', { name: 'Start practicing' }));
-    expect(onNavigate).toHaveBeenCalledWith('math');
+    expect(onNavigate).toHaveBeenCalledWith('review');
   });
 
   it('accepts a truncated answer listed in the alternatives', async () => {

@@ -8,7 +8,7 @@ const progress = (page) => page.getByRole('progressbar', { name: "Today's practi
 test.describe('daily deck', () => {
   test('shows the no-topics prompt when nothing is selected', async ({ page }) => {
     await resetUser(page);
-    await page.goto('/#/math');
+    await page.goto('/#/review');
     await expect(
       page.getByText('Select topics from the Courses page to get started.'),
     ).toBeVisible();
@@ -17,7 +17,7 @@ test.describe('daily deck', () => {
   test('renders a problem once a topic is selected', async ({ page }) => {
     await resetUser(page);
     await selectFirstCourse(page);
-    await page.goto('/#/math');
+    await page.goto('/#/review');
     await expect(progress(page)).toHaveAttribute('aria-valuetext', /^Question \d+ of \d+$/);
     await expect(page.locator('.math-problem-input')).toBeVisible();
     await expect(page.locator('.math-problem-attempt')).toContainText('Attempt 1 of 2');
@@ -27,7 +27,7 @@ test.describe('daily deck', () => {
     await resetUser(page);
     await selectFirstCourse(page);
 
-    await page.goto('/#/math');
+    await page.goto('/#/review');
     await expect(progress(page)).toHaveAttribute('aria-valuetext', /^Question 1 of /);
 
     await answerProblem(page, { correct: true });
@@ -40,7 +40,7 @@ test.describe('daily deck', () => {
     await resetUser(page);
     await selectFirstCourse(page);
 
-    await page.goto('/#/math');
+    await page.goto('/#/review');
     await expect(progress(page)).toHaveAttribute('aria-valuetext', /^Question 1 of /);
 
     // First wrong attempt: feedback shows, still on question 1, now attempt 2.
@@ -63,7 +63,7 @@ test.describe('daily deck', () => {
     await resetUser(page);
     await selectFirstCourse(page);
 
-    await page.goto('/#/math');
+    await page.goto('/#/review');
     await expect(progress(page)).toHaveAttribute('aria-valuetext', /^Question 1 of /);
 
     // Burn both attempts, then report the miss via "Report issue".
@@ -81,7 +81,7 @@ test.describe('daily deck', () => {
     await selectFirstCourse(page);
     await setQuestionsPerDay(page, 2); // keep it short
 
-    await page.goto('/#/math');
+    await page.goto('/#/review');
     await expect(progress(page)).toHaveAttribute('aria-valuetext', 'Question 1 of 2');
 
     // Both cards are brand-new topics, and one right answer isn't enough

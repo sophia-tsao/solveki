@@ -116,7 +116,11 @@ function TeacherGuide({ onGoToClasses, onGoToAssignments }) {
         <p>
           An assignment is a short set of topics you want a class to work on. You pick the
           topics and how many cards students answer to finish it; Solveki adds those topics
-          to each student's practice and stretches their deck so the cards fit.
+          to each student's practice and stretches their deck so the cards fit. Each
+          assignment's deck mixes its own topics with reviews of the topics you assigned
+          that student before, as SM-2 brings them due, so earlier units keep coming back.
+          Students open your assignments from their Assignments page, and have a separate
+          Review page for every topic they've selected, including ones they picked themselves.
         </p>
 
         <ol className="guide-steps">
