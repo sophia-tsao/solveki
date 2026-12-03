@@ -152,7 +152,7 @@ function AssignmentBuilder({ assignmentId, initialTopicId = null, initialClassId
         <span className="tg-note-icon">ℹ</span>
         <span>
           Choose the topics to add to your students&rsquo; practice and the fewest
-          cards they should answer on them. Assigning it adds those topics to each
+          cards they should answer. Assigning it adds those topics to each
           enrolled student&rsquo;s deck (and to anyone who joins the class later) and
           spreads the cards over their daily practice until the due date; spaced
           repetition (SM-2) schedules the reviews automatically. Students who
@@ -183,8 +183,11 @@ function AssignmentBuilder({ assignmentId, initialTopicId = null, initialClassId
       <div className="teacher-field">
         <label htmlFor="assignment-deck-size">Minimum cards</label>
         <p className="teacher-help">
-          Students who get these topics right finish after this many cards on them.
-          Students who struggle get more practice, up to {Math.ceil(deckSize * 1.5)} cards.
+          Students who get everything right finish after this many cards.{' '}
+          {deckSize >= 16
+            ? `Up to ${Math.floor(deckSize / 4)} of them may review topics you assigned before. `
+            : 'Under 16 cards, they’re all on these topics. '}
+          Students who struggle get more practice on these topics, up to {Math.ceil(deckSize * 1.5)} cards.
         </p>
         <input
           id="assignment-deck-size"

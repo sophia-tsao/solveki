@@ -39,6 +39,10 @@ STUDENTS = {
     "average": (0.15, 30),
     "struggler": (0.02, 100),
     "all_wrong": (0.0, 100),
+    # Each topic is as hard for them as for one of the kinds above.
+    "mixed": ("strong", "average", "struggler"),
+    # A strong student with about one topic in four they struggle with.
+    "weak_spot": ("strong", "strong", "strong", "struggler"),
 }
 BACKLOG_SIZE = 20
 
@@ -61,23 +65,31 @@ def backlog_reviews():
 class Student:
     """Accuracy rises with practice and decays between practice days."""
 
-    def __init__(self, kind, rng):
-        self.kind, self.rng = kind, rng
+    def __init__(self, kind, rng, seed=0):
+        self.kind, self.rng, self.seed = kind, rng, seed
         self.answers = defaultdict(int)
         self.last_day = {}
         self.first_day = {}
         self.good_days = defaultdict(int)
 
+    def params(self, topic):
+        """`(starting accuracy, answers to grasp)` for `topic`, or None for a perfect answerer."""
+        p = STUDENTS[self.kind]
+        if p is not None and isinstance(p[0], str):
+            p = STUDENTS[random.Random(f"{self.seed}-{topic}").choice(p)]
+        return p
+
     def know(self, topic, review):
         """Start with `topic` learned before the simulation, last practised when it was scheduled."""
-        grasp = STUDENTS[self.kind][1] if STUDENTS[self.kind] else 1
+        p = self.params(topic)
+        grasp = p[1] if p else 1
         self.answers[topic] = int(1.5 * grasp)
         self.last_day[topic] = review["due"] - review["interval"]
         self.first_day[topic] = -100
         self.good_days[topic] = review["reps"]
 
     def skill(self, topic, day):
-        start, grasp = STUDENTS[self.kind]
+        start, grasp = self.params(topic)
         if self.kind == "all_wrong" and self.first_day.get(topic, day) == day:
             return 0.0
         learned = start + (0.95 - start) * (1 - math.exp(-3 * self.answers[topic] / grasp))
@@ -88,7 +100,7 @@ class Student:
 
     def answer(self, topic, day, slip):
         self.first_day.setdefault(topic, day)
-        if STUDENTS[self.kind] is None:
+        if self.params(topic) is None:
             outcome = X if slip else F
         else:
             p = self.skill(topic, day)
@@ -105,12 +117,15 @@ class Student:
 
 # Policies: P0 is the deck before assignment budgets (every due review and
 # pool practice in every deck, extras up to DAILY_CAP); P2 is the current one
-# (an open assignment's decks hold at most max_cards cards over its life, see
-# `practice.plan_assignment_deck`). DESIGN.md ("Deck sizing") records how P2
-# was chosen over the other candidates.
+# (reviews count toward an assignment's card count, up to REVIEW_SHARE of it,
+# and its decks hold at most max_cards cards over its life, see
+# `practice.plan_assignment_deck`); the "share" variants run P2 with another
+# REVIEW_SHARE. DESIGN.md ("Deck sizing") records how P2 was chosen.
 P0 = {"name": "P0 no budget", "budget": False}
 P2 = {"name": "P2 budget", "budget": True}
-POLICIES = [P0, P2]
+POLICIES = [P0, P2] + [
+    {"name": f"P2 reviews {share:.0%} of N", "budget": True, "share": share} for share in (0.15, 0.2, 0.3, 0.4)
+]
 
 
 def _interleave(plan):
@@ -124,15 +139,23 @@ def _interleave(plan):
     return queue
 
 
-def _share(a, day, reviews):
-    ordered = sorted(
+def _ordered(a, reviews):
+    return sorted(
         a["topics"],
         key=lambda t: (
             bool(a["outcomes"][t]), practice.is_solid(a["outcomes"][t]),
             reviews.get(t, {}).get("ease", srs.INITIAL_EASE), t,
         ),
     )
-    return practice.assignment_cards(max(0, a["needed"] - a["answered"]), a["due"] - day, ordered)
+
+
+def _own_cards(a):
+    """Cards answered on `a`'s own topics; the rest of `a["answered"]` are reviews."""
+    return sum(len(o) for o in a["outcomes"].values())
+
+
+def _share(a, day, reviews):
+    return practice.assignment_cards(max(0, a["needed"] - a["answered"]), a["due"] - day, _ordered(a, reviews))
 
 
 def build_deck(pol, a, day, reviews, assigned, today, planned_today):
@@ -170,14 +193,14 @@ def build_deck(pol, a, day, reviews, assigned, today, planned_today):
         size = practice.LAPSE_REVIEW_CARDS if t in lapsed else practice.MIN_SESSION
         urgency = practice.review_urgency(r["ease"], r["interval"], day - r["due"], t in lapsed)
         candidates[t] = (size - answered.get(t, 0), urgency)
-    still = max(0, a["needed"] - a["answered"])
+    answered_own = {t: answered.get(t, 0) for t in own}
     plan, review_plan = practice.plan_assignment_deck(
-        minus_answered(_share(a, day, reviews)), candidates, own,
+        max(0, a["needed"] - a["answered"]) + sum(answered_own.values()), a["due"] - day,
+        _ordered(a, reviews), answered_own, candidates,
         cap=practice.max_cards(a["size"]) - a["deck_used"],
-        room=practice.review_room(a["size"], a["deck_used"], a["review_used"], still),
-        still_needed=still,
+        room=practice.review_room(a["size"], _own_cards(a), a["review_used"]),
     )
-    return _interleave(plan) + _interleave(review_plan), set(review_plan)
+    return _interleave({**plan, **review_plan}), set(review_plan)
 
 
 def _extra_fits(pol, a, queue, i, reviews_in_deck, topic):
@@ -186,9 +209,9 @@ def _extra_fits(pol, a, queue, i, reviews_in_deck, topic):
         return len(queue) < practice.DAILY_CAP
     tail = queue[i + 1:]
     tail_reviews = sum(1 for t in tail if t not in a["topics"])
-    still = 0 if a["done"] else max(0, a["needed"] - a["answered"] - (len(tail) - tail_reviews))
+    own = 0 if a["done"] else _own_cards(a) + len(tail) - tail_reviews
     return practice.extra_fits(
-        a["size"], a["deck_used"] + len(tail), a["review_used"] + tail_reviews, still,
+        a["size"], a["deck_used"] + len(tail), own, a["review_used"] + tail_reviews,
         review=topic not in a["topics"],
     )
 
@@ -196,7 +219,7 @@ def _extra_fits(pol, a, queue, i, reviews_in_deck, topic):
 def simulate(teacher, kind, seed, pol=P0, backlog=False):
     """Run two weeks; returns per-day cards, per topic-day records, finishes and review lateness."""
     rng = random.Random(seed)
-    student = Student(kind, rng)
+    student = Student(kind, rng, seed)
     reviews = {}  # topic -> {ease, interval, reps, due, failed_on}
     prior = set()
     if backlog:
@@ -259,6 +282,14 @@ def simulate(teacher, kind, seed, pol=P0, backlog=False):
                         a["review_used"] += 1
 
                 finishing = False
+                if pol["budget"] and a is not None and topic not in a["topics"] and not a["done"]:
+                    # A review in an assignment's deck counts toward finishing it.
+                    a["answered"] += 1
+                    a["needed"] = practice.cards_needed(a["size"], a["answered"], a["outcomes"])
+                    done, max_reached = practice.is_complete(a["size"], a["answered"], a["outcomes"])
+                    if done:
+                        _finish(a, max_reached, day, reviews, floors, log)
+                        _drop_finished(a, queue, i, open_, _relearning(snapshots, today, day))
                 for b in open_:
                     if topic not in b["topics"] or b["done"]:
                         continue
@@ -269,8 +300,8 @@ def simulate(teacher, kind, seed, pol=P0, backlog=False):
                     if done:
                         _finish(b, max_reached, day, reviews, floors, log)
                         if pol["budget"]:
-                            _drop_finished(b, queue, i, open_)
-                    elif b["due"] - day == 1 and b["needed"] > b["answered"]:
+                            _drop_finished(b, queue, i, open_, _relearning(snapshots, today, day))
+                    elif b["due"] - day == 1 and b["needed"] > b["answered"] + _counted(b, a, queue[i + 1:]):
                         finishing = True
                 learning = (
                     snap["reps"] == 0 and not practice.is_enough_today(today[topic])
@@ -329,10 +360,35 @@ def _finish(a, max_reached, day, reviews, floors, log):
     log["finished"].append((a["topics"], day, {t: dict(reviews[t]) for t in a["topics"] if t in reviews}, srs.accuracy(flat)))
 
 
-def _drop_finished(a, queue, i, open_):
-    """Drop a finished assignment's unanswered cards, unless another open one shares the topic."""
+def _counted(b, a, tail):
+    """Cards in `tail` (deck `a`'s unanswered cards) that will count toward assignment `b`."""
+    return sum(1 for t in tail if t in b["topics"] or (b is a and t not in a["topics"]))
+
+
+def _relearning(snapshots, today, day):
+    """`{topic: cards}` still owed today to topics that lapsed yesterday, up to a lapse review."""
+    return {
+        t: practice.LAPSE_REVIEW_CARDS - len(today[t]) for t, snap in snapshots.items()
+        if snap["reps"] == 0 and snap["failed_on"] == day - 1 and len(today[t]) < practice.LAPSE_REVIEW_CARDS
+    }
+
+
+def _drop_finished(a, queue, i, open_, relearning):
+    """Drop a finished assignment's unanswered cards, unless another open one shares the topic.
+
+    A topic that lapsed yesterday keeps its cards up to a lapse review
+    (`relearning`), so finishing doesn't cut its relearning short.
+    """
     still = {t for b in open_ if not b["done"] for t in b["topics"]}
-    queue[i + 1:] = [t for t in queue[i + 1:] if t not in a["topics"] or t in still]
+    keep = dict(relearning)
+    tail = []
+    for t in queue[i + 1:]:
+        if t not in a["topics"] or t in still:
+            tail.append(t)
+        elif keep.get(t, 0) > 0:
+            keep[t] -= 1
+            tail.append(t)
+    queue[i + 1:] = tail
 
 
 def runs(kind):
@@ -341,6 +397,15 @@ def runs(kind):
 
 
 def each(pol, teachers=TEACHERS, kinds=STUDENTS, backlogs=(False, True)):
+    shipped = practice.REVIEW_SHARE
+    practice.REVIEW_SHARE = pol.get("share", shipped)
+    try:
+        yield from _each(pol, teachers, kinds, backlogs)
+    finally:
+        practice.REVIEW_SHARE = shipped
+
+
+def _each(pol, teachers, kinds, backlogs):
     for teacher in teachers:
         for kind in kinds:
             for backlog in backlogs:
@@ -386,6 +451,7 @@ def goals(pol, backlog):
     late, backlog_left, forgot, cards, days, recall = [], [], 0, 0, 0, []
     per_kind = defaultdict(list)
     struggle = {"on_topic": [], "max_reached": 0, "unfinished": 0, "n": 0}
+    perfect = []
     for teacher, kind, _, log in each(pol, backlogs=(backlog,)):
         late += log["late"]
         backlog_left.append(len(log["backlog"]))
@@ -394,6 +460,8 @@ def goals(pol, backlog):
         cards += sum(log["cards"])
         days += DAYS
         per_kind[kind].append(sum(log["cards"]))
+        if kind == "perfect":
+            perfect += [a["deck_used"] / a["size"] for a in log["assignments"] if a["done"]]
         if kind == "struggler":
             for a in log["assignments"]:
                 if a["start"] + (a["due"] - a["start"]) > DAYS:
@@ -412,6 +480,7 @@ def goals(pol, backlog):
         "recall": mean(recall),
         "cards/day": cards / days,
         "strug on-topic/N": mean(struggle["on_topic"]),
+        "perfect max/N": max(perfect, default=0),
         "strug max%": struggle["max_reached"] / max(1, struggle["n"]),
         "strug unfin%": struggle["unfinished"] / max(1, struggle["n"]),
         "kind cards": {k: mean(v) for k, v in per_kind.items()},
@@ -420,7 +489,7 @@ def goals(pol, backlog):
 
 def main():
     print(f"{'policy':<22} {'C1':>4} {'C2':>3} {'C3':>9} {'C5':>3} {'C6':>4} {'C6w':>5} | "
-          f"{'bl':>5} {'late':>5} {'lmax':>4} {'<=1d':>5} {'recl':>5} {'c/d':>5} {'s/N':>5} {'smax':>5} {'sunf':>5}")
+          f"{'bl':>5} {'late':>5} {'lmax':>4} {'<=1d':>5} {'recl':>5} {'c/d':>5} {'s/N':>5} {'smax':>5} {'sunf':>5} {'pmax':>5}")
     for pol in POLICIES:
         v = violations(pol)
         for backlog in (False, True):
@@ -432,7 +501,7 @@ def main():
             print(
                 f"{head} | {g['backlog']:>5.1f} {g['late']:>5.2f} {g['late max']:>4} {g['<=1d']:>5.0%} "
                 f"{g['recall']:>5.2f} {g['cards/day']:>5.1f} {g['strug on-topic/N']:>5.2f} {g['strug max%']:>5.0%} "
-                f"{g['strug unfin%']:>5.0%}"
+                f"{g['strug unfin%']:>5.0%} {g['perfect max/N']:>5.2f}"
             )
 
 

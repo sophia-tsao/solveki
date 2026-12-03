@@ -35,9 +35,11 @@ logger = logging.getLogger(__name__)
 # already has it — so the work flows through the student's normal daily
 # practice, with SM-2 always scheduling it, and those same topics drive the
 # familiarity report. Each day's deck carries a share of the remaining cards
-# until the due date. Completion is adaptive: a student who's solid on the
-# topics after the card count is done; one who isn't gets more cards, up to
-# `practice.MAX_CARDS_MULTIPLIER` times as many (see `deck._count_assignment_card`).
+# until the due date, reviews of the teacher's earlier topics included (they
+# count toward the card count). Completion is adaptive: a student who's solid
+# on the topics after the card count is done; one who isn't gets more cards on
+# them, up to `practice.MAX_CARDS_MULTIPLIER` times as many (see
+# `deck._count_assignment_card` and `deck._count_review_card`).
 
 
 def _ensure_selected(student_ids, topics):

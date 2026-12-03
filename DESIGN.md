@@ -619,15 +619,20 @@ flowchart LR
 `backend/myapp/practice.py` holds the pure rules for how much practice a day
 asks for (no database, like `srs.py`); `views/deck.py` gathers the state and
 builds the cards. The rules were tuned with a day-by-day simulation of two weeks
-of practice — five teacher patterns (a new 50-card topic every day due the next
-day, 20 cards every three days, 10 cards a week, and variants that reassign an
-old topic) against six kinds of student (perfect, one mistake a day, strong,
-average, a struggler who needs ~100 answers to grasp a topic, and one who gets
-everything wrong on day one) — against four constraints: no day over 100 cards;
-a student who gets an assignment all right is "familiar" (6+ days) when they
+of practice — seven teacher patterns (a new 50-card topic every day due the next
+day, 20 cards every three days, 10 cards a week, 25 cards over five topics a
+week, overlapping assignments, and variants that reassign an old topic) against
+eight kinds of student (perfect, one mistake a day, strong, average, a
+struggler who needs ~100 answers to grasp a topic, one who gets everything
+wrong on day one, one for whom each topic is as hard as for one of the strong,
+average or struggling students, and a strong student who struggles with about
+one topic in four) — against these constraints: no day over 100 cards; a
+student who gets an assignment all right is "familiar" (6+ days) when they
 finish it and isn't due back the next day; a topic answered mostly wrong is due
-the next day with at least 5 cards; and a single mistake in a day is never
-punished. `tests/test_deck_simulation.py` re-runs that simulation on the real
+the next day with at least 5 cards; a single mistake in a day is never
+punished; an assignment's decks stay within 1.5 times its card count; and a
+student who gets a one-topic assignment all right finishes at exactly its card
+count, reviews included. `tests/test_deck_simulation.py` re-runs that simulation on the real
 functions and asserts the constraints. The simulation itself lives in
 `tests/deck_sim.py` (`python -m myapp.tests.deck_sim` from `backend/` prints
 the comparison below).
@@ -636,14 +641,14 @@ Each stored card has a `kind`:
 
 - **required** — planned at the start of the day by `_required_plan`, and
   placed first. What it holds depends on the deck:
-  - in an open assignment's deck, *assignment cards*: the assignment spreads
-    its remaining cards over the days until it's due
+  - in an open assignment's deck, *reviews* of the due topics the same
+    teacher assigned before, then *assignment cards*: the assignment spreads
+    what's left of its remaining cards over the days until it's due
     (`practice.assignment_cards`), at least 4 per topic practised (with one or
     two cards a single slip is half the evidence). Topics not answered yet
     come first, so each gets a turn before any repeats, then the shakiest; a
-    topic that's failing still comes back as a due review. After them come
-    *reviews* of the due topics the same teacher assigned before, all within
-    the assignment's card budget (below);
+    topic that's failing still comes back as a due review. Reviews count
+    toward the assignment's card count, within its card budget (below);
   - in the review deck (`practice.plan_required`), *assignment-topic reviews*:
     a due topic from any of the student's assignments gets `20 / ease` cards
     (8 at the starting ease, 15 at the floor), so a topic the student
@@ -670,8 +675,8 @@ Each stored card has a `kind`:
     cards — one right answer isn't enough practice on a new topic;
   - a known topic graded below a normal pass on fewer than 4 cards gets more
     (a *confirming* card), so one slip on a lone card can't reset it;
-  - in its own deck, an assignment due today that still needs cards keeps
-    adding them.
+  - in its own deck, an assignment due today that still needs more cards
+    than are left in the deck keeps adding them.
 
   Extras stop when the deck shows 80 cards, or, in an assignment's deck, at its
   budget.
@@ -685,35 +690,43 @@ them without regenerating.
 
 ### An assignment's card budget
 
-An assignment of N cards never puts more than `practice.max_cards(N)` =
-⌈1.5·N⌉ cards in front of the student in its own decks, over its whole life
-and on any topic (`StudentAssignment.deck_answered` counts them). Every
-assignment's deck is a mix of its own topics and reviews of the topics the
-same teacher assigned before, so a student who only ever opens their
-assignments still reviews the earlier units, and the teacher's later
-assignments carry the retention of the earlier ones. `_assignment_deck_plan` /
-`practice.plan_assignment_deck` fill it in priority order:
+An assignment of N cards is N cards in all, reviews of older topics included:
+a student who gets everything right finishes at exactly N. Every assignment's
+deck mixes its own topics with reviews of the topics the same teacher assigned
+before, so a student who only ever opens their assignments still reviews the
+earlier units, and the teacher's later assignments carry the retention of the
+earlier ones. The deck still adapts: misses on the assignment's own topics add
+cards past N, and the assignment's decks never hold more than
+`practice.max_cards(N)` = ⌈1.5·N⌉ cards over its whole life, on any topic
+(`StudentAssignment.deck_answered` counts them). `_assignment_deck_plan` /
+`practice.plan_assignment_deck` plan each day:
 
-1. **The assignment's own share** (`practice.assignment_cards`). An own topic
-   that's due gets at least a review's worth (a lapse, 5 cards). These count
-   toward the assignment, so they never take room from reviews it would
-   otherwise have.
-2. **Reviews of the teacher's earlier topics**: the due topics of every other
+1. **Reviews of the teacher's earlier topics**: the due topics of every other
    assignment from the same teacher that reached the student no later than
    this one, done or open (`_prior_assigned_topics`). Topics the student
    picked themselves, and other teachers' topics, aren't reviewed here; the
    student's Review deck (see "Which deck") covers those. Each gets a 4-card
    session (a lapse, 5 cards), most at risk of being forgotten first
    (`practice.review_urgency`: yesterday's lapses, then days overdue ÷
-   interval, then lowest ease). Reviews may use what the assignment doesn't
-   still need, but never more than ¾ of the extra 0.5·N over its life
-   (`practice.review_room`, `REVIEW_RESERVE`): the other ¼ is kept for a
-   student who struggles on the assignment itself. A topic already planned
-   in another open assignment's deck that day is left to that deck. Reviews
-   that don't fit stay due; the next day's plan takes the most urgent first.
+   interval, then lowest ease). Reviews take at most ¼ of N over the
+   assignment's life (`practice.review_room`, `REVIEW_SHARE`), never past N,
+   and leave the assignment's own topics at least a 4-card session that day,
+   so an assignment needs 16 cards before a review fits. A topic already
+   planned in another open assignment's deck that day is left to that deck.
+   Reviews that don't fit stay due; the next day's plan takes the most urgent
+   first.
+2. **The assignment's own share** of what's left (`practice.assignment_cards`).
+   An own topic that's due gets at least a review's worth (a lapse, 5 cards).
 3. **Extra cards** (learning, confirming, finishing) only while the budget has
    room (`practice.extra_fits`). A review that grades below a normal pass on
-   its 4 cards gets confirming cards up to a full review (`20 / ease`).
+   its 4 cards gets confirming cards up to a full review (`20 / ease`), while
+   it's within the review share.
+
+Every card answered in the assignment's deck counts toward it: its own topics
+through `_count_assignment_card` (wherever they're answered), reviews through
+`_count_review_card`. It's done once N cards are counted and every own topic
+is solid (`practice.is_complete`); past N, the cards it still needs go to its
+own topics, never to new reviews.
 
 A topic that can't get its full count gets at least 4 cards or none (with
 two, one slip is a lapse), unless the whole deck can't hold 4: a 2-card
@@ -722,33 +735,40 @@ none of the assignment's cards are still in the deck (no extra card was just
 added), the assignment completes, at its maximum
 (`max_reached`, "needs help") unless every topic is solid
 (`practice.budget_spent`, `_settle_budget`). Once it completes, its leftover
-cards leave the deck; reviews already planned stay.
+cards leave the deck, except that a topic that lapsed yesterday keeps its
+cards up to a lapse review (5 today): because reviews count, a student
+relearning a topic can finish partway through that session. Reviews already
+planned stay.
 
-**How the rule was chosen.** The simulation (above) was extended to one deck
-per open assignment, multi-topic and overlapping assignments, and a backlog
-of 20 older topics from one teacher's earlier assignments (the topics an
-assignment's deck reviews), then run over several candidate policies. The
-simulated student never opens the review deck while an assignment is open, so
-these numbers are the worst case for reviews. With the
-backlog, two weeks, averaged over every teacher pattern and student:
+**How the rule was chosen.** The simulation (above) runs one deck per open
+assignment, multi-topic and overlapping assignments, and a backlog of 20
+older topics from one teacher's earlier assignments (the topics an
+assignment's deck reviews). The simulated student never opens the review deck
+while an assignment is open, so these numbers are the worst case for reviews.
+The first budget put reviews on top of N, up to ¾ of the extra 0.5·N, so a
+student who got everything right did about 1.2·N cards on an N-card
+assignment. Counting reviews inside N fixed that at the same retention. With
+the backlog, two weeks, averaged over every teacher pattern and student:
 
-| Policy | Over 1.5·N | C3 misses | Topics overdue at the end | Mean days late | Recall at the end | Cards/day | Strugglers at max |
-|---|---|---|---|---|---|---|---|
-| No budget (before) | 1620 assignments, up to 7.6× | 0 | 0.2 | 0.9 | 0.62 | 39 | 10% |
-| Shared, assignment first | 0 | 26 | 5.8 | 3.7 | 0.57 | 30 | 30% |
-| Half the extra reserved | 0 | 24 | 5.8 | 3.9 | 0.57 | 28 | 16% |
-| **¼ reserved, 4-card reviews (shipped)** | **0** | **23** | **4.8** | **3.5** | **0.58** | **28** | **10%** |
-| Per-day cap (1.5 × the day's share) | 121 | 185 | 10.4 | 6.2 | 0.50 | 23 | 8% |
+| Policy | Over 1.5·N | C3 misses | Topics overdue at the end | Mean days late | Recall at the end | Cards/day | Strugglers at max | Perfect student's cards ÷ N | Own-topic cards ÷ N |
+|---|---|---|---|---|---|---|---|---|---|
+| No budget (before budgets) | 1620 assignments, up to 7.6× | 0 | 0.2 | 0.9 | 0.62 | 39 | 10% | — | — |
+| Reviews on top of N, ¾ of the extra | 0 | 45 | 4.8 | 3.6 | 0.59 | 27 | 10% | 1.19 | 1.02 |
+| **Reviews within N, up to ¼ of it (shipped)** | **0** | **40** | **5.4** | **3.7** | **0.59** | **26** | **10%** | **1.02** | **0.86** |
+| Reviews within N, up to 40% of it | 0 | 27 | 2.9 | 2.6 | 0.61 | 27 | 12% | 1.03 | 0.71 |
 
-C3 misses are out of about 880 failed topic-days. "Recall at the end" is the
-simulated student's chance of answering each topic correctly on day 14. Reserving ¾ starved reviews (8.5 topics overdue);
-spreading reviews evenly over the days was worse than doing them as soon as
-they fall due. The budget costs some retention against unlimited reviews
-(0.58 vs 0.62) because reviews can wait a few days, but none are skipped.
-C3 can't always hold under the budget: a student who keeps failing a small
-assignment can spend its whole ⌈1.5·N⌉ in a few days, and then a failed
-topic waits for the assignment to complete; most of the remaining C3 misses
-are that.
+C3 misses are out of about 1,080 failed topic-days. "Recall at the end" is the
+simulated student's chance of answering each topic correctly on day 14.
+"Own-topic cards" is for the strong, average, mixed and weak-spot students:
+counting reviews inside N costs them about 15% of the practice on the new
+topic when older topics are due, which is why the share stays at ¼; 40%
+would keep more topics reviewed but cut the new topic's practice to 0.71·N.
+The perfect student's 1.02 is the five-topic weekly assignment: its own
+topics' due reviews use up the days, so the fifth topic starts late and the
+assignment runs a few cards past N. C3 can't always hold under the budget: a
+student who keeps failing a small assignment can spend its whole ⌈1.5·N⌉ in
+a few days, and then a failed topic waits for the assignment to complete;
+most of the remaining C3 misses are that.
 
 How this sits with SM-2: each topic is still graded once a day from that
 day's accuracy, so more or fewer cards change only how reliable the grade
@@ -878,12 +898,14 @@ each student it:
 
 Each day the assignment's deck carries a share of its remaining cards (see
 "Deck sizing" and "Which deck"). Every card the student answers *on one of the assignment's
-topics* bumps `cards_answered` (`_count_assignment_card`); cards after the due
-date only count if `allow_late`. Completion is adaptive (`practice.is_complete`):
+topics* bumps `cards_answered` (`_count_assignment_card`), and so does a review
+of an older topic answered in the assignment's own deck (`_count_review_card`);
+cards after the due date only count if `allow_late`. Completion is adaptive (`practice.is_complete`):
 
-- after `deck_size` cards, the student is done if every topic is *solid* — all
-  answers on it right while there are fewer than four, otherwise 3 of the last
-  4 — so a student who gets it right does exactly the teacher's count;
+- after `deck_size` cards, reviews included, the student is done if every
+  assignment topic is *solid* — all answers on it right while there are fewer
+  than four, otherwise 3 of the last 4 — so a student who gets it right does
+  exactly the teacher's count;
 - otherwise `cards_needed` grows to what the shakiest topic still needs, and
   the deck keeps giving those topics (extra cards on the last day), up to
   1.5 × `deck_size` (`practice.max_cards`). Finishing at that maximum without

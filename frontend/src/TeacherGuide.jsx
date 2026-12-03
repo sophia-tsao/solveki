@@ -142,7 +142,7 @@ function TeacherGuide({ onGoToClasses, onGoToAssignments }) {
             <span className="guide-step-num">3</span>
             <div className="guide-step-body">
               <strong>Set the minimum cards</strong>
-              <p>Choose the fewest cards a student answers on the assigned topics. Solveki spreads them over the days until the due date. A student who gets them right finishes at that count; one who struggles gets more practice, up to 1.5 times as many, and is marked &ldquo;needs help&rdquo; if they reach that without getting solid. Cards on other topics don&rsquo;t count.</p>
+              <p>Choose the fewest cards a student answers. Solveki spreads them over the days until the due date. Up to a quarter of them can be reviews of topics you assigned before, and those count toward the total, so a student who gets everything right finishes at exactly that count. A review takes at least 4 cards, so assignments under 16 cards stick to their own topics. A student who struggles on the assigned topics gets more practice on them, up to 1.5 times as many cards, and is marked &ldquo;needs help&rdquo; if they reach that without getting solid.</p>
             </div>
           </li>
           <li>

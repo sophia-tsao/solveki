@@ -215,7 +215,7 @@ function Faq() {
     },
     {
       q: 'What can teachers assign?',
-      a: 'You pick the topics you want a class practicing and the fewest cards each student should answer on them. Those topics are added to each student’s practice and scheduled with spaced repetition; students who struggle get extra practice. You can give every class its own due date.',
+      a: 'You pick the topics you want a class practicing and the fewest cards each student should answer, reviews of earlier topics included. Those topics are added to each student’s practice and scheduled with spaced repetition; students who struggle get extra practice. You can give every class its own due date.',
     },
     {
       q: 'What can teachers see?',

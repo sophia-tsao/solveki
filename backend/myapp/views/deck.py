@@ -329,20 +329,39 @@ def _count_assignment_card(user, topic_id, today):
     """
     now = timezone.now()
     for row, topic_ids, due_at in _open_assignments(user, now):
-        if topic_id not in topic_ids:
-            continue
-        outcomes = _outcomes_since(user, topic_ids, row.started_at)
-        size = row.assignment.deck_size
-        row.cards_answered += 1
-        row.cards_needed = practice.cards_needed(size, row.cards_answered, outcomes)
-        done, max_reached = practice.is_complete(size, row.cards_answered, outcomes)
-        if done:
-            _complete_assignment(user, row, due_at, outcomes, max_reached, today, now)
-            continue
-        row.completion_pct = practice.completion_pct(
-            row.cards_answered, row.cards_needed, row.completion_pct
-        )
-        row.save(update_fields=["cards_answered", "cards_needed", "completion_pct"])
+        if topic_id in topic_ids:
+            _count_toward(user, row, topic_ids, due_at, today, now)
+
+
+def _count_review_card(user, deck, topic_id, today):
+    """Count an answered review of another topic toward the open assignment whose deck it's in.
+
+    Reviews in an assignment's deck are part of its card count, so a student
+    who gets everything right finishes at exactly that count. A card on the
+    assignment's own topics is counted by `_count_assignment_card` instead.
+    """
+    if deck.assignment_id is None:
+        return
+    now = timezone.now()
+    for row, topic_ids, due_at in _open_assignments(user, now):
+        if row.assignment_id == deck.assignment_id and topic_id not in topic_ids:
+            _count_toward(user, row, topic_ids, due_at, today, now)
+
+
+def _count_toward(user, row, topic_ids, due_at, today, now):
+    """Add one answered card to `row`: update its cards needed and percentage, or complete it."""
+    outcomes = _outcomes_since(user, topic_ids, row.started_at)
+    size = row.assignment.deck_size
+    row.cards_answered += 1
+    row.cards_needed = practice.cards_needed(size, row.cards_answered, outcomes)
+    done, max_reached = practice.is_complete(size, row.cards_answered, outcomes)
+    if done:
+        _complete_assignment(user, row, due_at, outcomes, max_reached, today, now)
+        return
+    row.completion_pct = practice.completion_pct(
+        row.cards_answered, row.cards_needed, row.completion_pct
+    )
+    row.save(update_fields=["cards_answered", "cards_needed", "completion_pct"])
 
 
 def _complete_assignment(user, row, due_at, outcomes, max_reached, today, now):
@@ -411,7 +430,10 @@ def _settle_budget(user, deck, today):
     fit. Once it's
     completed, the deck's unanswered cards on its topics are dropped, unless
     another open assignment shares the topic; reviews planned within the
-    budget stay.
+    budget stay. So does a topic that lapsed yesterday, up to a lapse review
+    (`practice.LAPSE_REVIEW_CARDS` today): reviews count toward finishing,
+    so a student relearning a topic can finish partway through that session,
+    and finishing shouldn't cut it short.
     """
     budget = _deck_budget(user, deck)
     if budget is None:
@@ -434,10 +456,37 @@ def _settle_budget(user, deck, today):
     if row.status != StudentAssignment.COMPLETED:
         return
     shared = {tid for open_row, ids, _ in open_rows if open_row.id != row.id for tid in ids}
-    kept = [p for p in tail if p.get("topic_id") not in topic_ids or p.get("topic_id") in shared]
+    relearning = _relearning_cards(user, today, topic_ids)
+    kept = []
+    for p in tail:
+        tid = p.get("topic_id")
+        if tid not in topic_ids or tid in shared:
+            kept.append(p)
+        elif relearning.get(tid, 0) > 0:
+            relearning[tid] -= 1
+            kept.append(p)
     if len(kept) != len(tail):
         deck.problems = deck.problems[:deck.current_index] + kept
         deck.save(update_fields=["problems"])
+
+
+def _relearning_cards(user, today, topic_ids):
+    """`{topic_id: cards}` still owed today to `topic_ids` that lapsed yesterday, up to a lapse review."""
+    lapsed = set(
+        DailyTopicGrade.objects.filter(
+            user=user, date=today - datetime.timedelta(days=1), topic_id__in=topic_ids,
+            applied_quality__lt=srs.PASSING_GRADE,
+        ).values_list("topic_id", flat=True)
+    )
+    if not lapsed:
+        return {}
+    answered = Counter(
+        AnswerRecord.objects.filter(user=user, date=today, topic_id__in=lapsed).values_list("topic_id", flat=True)
+    )
+    return {
+        tid: practice.LAPSE_REVIEW_CARDS - answered[tid]
+        for tid in lapsed if answered[tid] < practice.LAPSE_REVIEW_CARDS
+    }
 
 
 def _graduate_topic(user, topic_id, today):
@@ -782,51 +831,29 @@ def _required_plan(user, today, scope=_REVIEW_SCOPE):
     }
 
 
-def _assignment_share(user, today, row, topic_ids, due_at, eases):
-    """An open assignment's share of today's cards, `{topic_id: cards}` (`practice.assignment_cards`).
-
-    Cards already answered today on its topics count as part of today's share,
-    so the share stays put through the day.
-    """
-    if not topic_ids:
-        return {}
-    outcomes = _outcomes_since(user, topic_ids, row.started_at)
-    needed = row.cards_needed or row.assignment.deck_size
-    today_rows = AnswerRecord.objects.filter(user=user, date=today, topic_id__in=topic_ids)
-    if row.started_at is not None:
-        today_rows = today_rows.filter(created_at__gte=row.started_at)
-    remaining = max(0, needed - row.cards_answered) + today_rows.count()
-    # Topics not answered yet come first, so each gets a turn before the
-    # shakiest repeats; a failed topic still comes back as a due review.
-    ordered = sorted(
-        topic_ids,
-        key=lambda t: (
-            bool(outcomes[t]), practice.is_solid(outcomes[t]), eases.get(t, srs.INITIAL_EASE), t,
-        ),
-    )
-    return practice.assignment_cards(remaining, _days_left(row, due_at, today), ordered)
-
-
 def _assignment_deck_plan(user, today, row, topic_ids, due_at, eases, answered_today):
-    """`_required_plan` for an open assignment's deck: its share, then reviews, within its budget.
+    """`_required_plan` for an open assignment's deck: reviews, then its share, within its budget.
 
-    The assignment's decks hold at most `practice.max_cards` cards over its
-    life (`deck_answered` counts those already stepped past). Its own topics
-    come first, a due one getting at least a review's worth. Then the due
-    topics the same teacher assigned the student before
-    (`_prior_assigned_topics`), skipping any already in another open
+    Reviews of other topics count toward the assignment's card count
+    (`_count_review_card`), so they come out of what it still needs rather
+    than on top of it. The due topics the same teacher assigned the student
+    before (`_prior_assigned_topics`), skipping any already in another open
     assignment's deck today, get a `MIN_SESSION`-card review each, a lapse
     `LAPSE_REVIEW_CARDS`, most at risk of being forgotten first, while
-    `practice.review_room` allows (`practice.plan_assignment_deck`). The rest
-    stay due until another day. Topics the student picked themselves, or
-    another teacher assigned, are left to the review deck (and that teacher's
-    assignments).
+    `practice.review_room` allows. The rest of what the assignment needs is
+    spread over its own topics through the days left, a due one getting at
+    least a review's worth (`practice.plan_assignment_deck`). Its decks hold at
+    most `practice.max_cards` cards over its life (`deck_answered` counts those
+    already stepped past). Reviews that don't fit stay due until another day.
+    Topics the student picked themselves, or another teacher assigned, are
+    left to the review deck (and that teacher's assignments).
+
+    Cards answered today on its topics, and reviews answered in its deck
+    today, count as part of today's work, so the plan stays put through the
+    day.
     """
-    share = {
-        tid: cards - answered_today[tid]
-        for tid, cards in _assignment_share(user, today, row, topic_ids, due_at, eases).items()
-    }
     own = set(topic_ids)
+    outcomes = _outcomes_since(user, topic_ids, row.started_at)
     prior = _prior_assigned_topics(user, row)
     failed_yesterday = set(
         DailyTopicGrade.objects.filter(
@@ -844,13 +871,32 @@ def _assignment_deck_plan(user, today, row, topic_ids, due_at, eases, answered_t
         lapsed = tid in failed_yesterday and reps == 0
         cards = (practice.LAPSE_REVIEW_CARDS if lapsed else practice.MIN_SESSION) - answered_today[tid]
         due[tid] = (cards, practice.review_urgency(ease, interval, (today - due_date).days, lapsed))
+
+    today_rows = AnswerRecord.objects.filter(user=user, date=today, topic_id__in=topic_ids)
+    if row.started_at is not None:
+        today_rows = today_rows.filter(created_at__gte=row.started_at)
+    deck = DailyDeck.objects.filter(user=user, date=today, assignment_id=row.assignment_id).first()
+    reviews_today = sum(
+        1 for p in (deck.problems[:deck.current_index] if deck else []) if p.get("topic_id") not in own
+    )
     size = row.assignment.deck_size
-    still = max(0, (row.cards_needed or size) - row.cards_answered)
+    needed = row.cards_needed or size
+    remaining = max(0, needed - row.cards_answered) + today_rows.count() + reviews_today
+    # Topics not answered yet come first, so each gets a turn before the
+    # shakiest repeats; a failed topic still comes back as a due review.
+    ordered = sorted(
+        topic_ids,
+        key=lambda t: (
+            bool(outcomes[t]), practice.is_solid(outcomes[t]), eases.get(t, srs.INITIAL_EASE), t,
+        ),
+    )
+    own_cards = sum(len(o) for o in outcomes.values())
     plan, reviews = practice.plan_assignment_deck(
-        share, due, own,
+        remaining, _days_left(row, due_at, today), ordered,
+        {tid: answered_today[tid] for tid in topic_ids}, due,
         cap=practice.max_cards(size) - row.deck_answered,
-        room=practice.review_room(size, row.deck_answered, row.review_answered, still),
-        still_needed=still,
+        room=practice.review_room(size, own_cards, row.review_answered),
+        reviews_today=reviews_today,
     )
     return {**plan, **reviews}
 
@@ -1019,7 +1065,8 @@ def _add_practice(user, deck, topic_id, today, scope=_REVIEW_SCOPE):
       lone card shouldn't reset a topic or cost it ease, so the student gets
       more cards to show it was a slip (more misses still count);
     - it's in the deck's open assignment (`_scope_assignments`), due today, and
-      that still needs more cards than the student has answered.
+      that still needs more cards than the student has answered plus the
+      cards left in the deck.
 
     In a budgeted assignment deck (`_deck_budget`), a review of another topic
     starts at `MIN_SESSION` cards, so it confirms up to a full review
@@ -1056,9 +1103,11 @@ def _add_practice(user, deck, topic_id, today, scope=_REVIEW_SCOPE):
             practice.review_cards(grade.snapshot_ease) if review else practice.MIN_SESSION
         )
     )
+    # Every card left in an assignment's deck counts toward it, reviews too.
+    pending = len(deck.problems) - deck.current_index
     finishing = any(
         topic_id in topic_ids and _days_left(row, due_at, today) == 1
-        and row.cards_needed > row.cards_answered
+        and row.cards_needed > row.cards_answered + pending
         for row, topic_ids, due_at in _scope_assignments(user, scope)
     )
     if not (learning or confirming or finishing):
@@ -1076,13 +1125,15 @@ def _budget_fits(deck, row, topic_ids, topic_id):
     """True if a budgeted assignment deck can take one more card on `topic_id` (`practice.extra_fits`)."""
     tail = deck.problems[deck.current_index:]
     tail_reviews = sum(1 for p in tail if p.get("topic_id") not in topic_ids)
-    still = 0
+    # Once the assignment is done, reviews no longer come out of its count,
+    # only out of its review limit.
+    own = 0
     if row.status != StudentAssignment.COMPLETED:
-        needed = row.cards_needed or row.assignment.deck_size
-        still = max(0, needed - row.cards_answered - (len(tail) - tail_reviews))
+        outcomes = _outcomes_since(row.student, topic_ids, row.started_at)
+        own = sum(len(o) for o in outcomes.values()) + len(tail) - tail_reviews
     return practice.extra_fits(
-        row.assignment.deck_size, row.deck_answered + len(tail),
-        row.review_answered + tail_reviews, still, review=topic_id not in topic_ids,
+        row.assignment.deck_size, row.deck_answered + len(tail), own,
+        row.review_answered + tail_reviews, review=topic_id not in topic_ids,
     )
 
 
@@ -1442,6 +1493,7 @@ def advance_deck(request):
         _count_deck_card(request.user, deck, card)
         if graded:
             _count_assignment_card(request.user, topic_id, today)
+            _count_review_card(request.user, deck, topic_id, today)
             _add_practice(request.user, deck, topic_id, today, scope)
         _settle_budget(request.user, deck, today)
         _record_practice(request.user, today)

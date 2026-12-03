@@ -142,24 +142,26 @@ class PlanRequiredTests(SimpleTestCase):
 
 
 class AssignmentBudgetTests(SimpleTestCase):
-    """An open assignment's decks hold at most max_cards cards; its own topics come first."""
+    """An assignment's reviews come out of its card count; its own topics get the rest."""
 
-    def test_review_limit_leaves_a_reserve_for_the_assignment(self):
-        # N=20: 30 cards in all, 10 beyond the count; reviews get 3/4 of those.
-        self.assertEqual(practice.review_limit(20), 7)
-        self.assertEqual(practice.review_room(20, 0, 0, 20), 7)
+    def test_review_limit_is_a_share_of_the_card_count(self):
+        # N=20: reviews may take 5 of the 20; the assignment's topics get 15+.
+        self.assertEqual(practice.review_limit(20), 5)
+        self.assertEqual(practice.review_room(20, 0, 0), 5)
 
-    def test_review_room_shrinks_as_the_assignment_needs_more(self):
-        self.assertEqual(practice.review_room(20, 10, 0, 18), 2)  # 30 - 10 - 18
-        self.assertEqual(practice.review_room(20, 10, 0, 25), 0)
-        self.assertEqual(practice.review_room(20, 5, 7, 0), 0)  # review limit used up
+    def test_review_room_never_goes_past_the_card_count(self):
+        self.assertEqual(practice.review_room(20, 13, 0), 5)
+        self.assertEqual(practice.review_room(20, 17, 0), 3)  # only 3 of the 20 left
+        self.assertEqual(practice.review_room(20, 17, 3), 0)
+        self.assertEqual(practice.review_room(20, 5, 5), 0)  # review limit used up
+        self.assertEqual(practice.review_room(20, 25, 0), 0)  # past N: extra cards are the assignment's
 
     def test_extra_fits_never_past_max_cards(self):
         self.assertTrue(practice.extra_fits(10, 14, 0, 0, review=False))
         self.assertFalse(practice.extra_fits(10, 15, 0, 0, review=False))
-        # A review card also needs review room.
-        self.assertFalse(practice.extra_fits(10, 10, 3, 0, review=True))
-        self.assertTrue(practice.extra_fits(10, 10, 2, 0, review=True))
+        # A review card also needs review room (N=20: 5 reviews in all).
+        self.assertFalse(practice.extra_fits(20, 10, 5, 5, review=True))
+        self.assertTrue(practice.extra_fits(20, 10, 5, 4, review=True))
 
     def test_budget_spent_once_a_session_no_longer_fits(self):
         self.assertFalse(practice.budget_spent(10, 11))
@@ -173,31 +175,52 @@ class AssignmentBudgetTests(SimpleTestCase):
         }
         self.assertEqual(sorted(keys, key=keys.get), ["lapsed", "3 late on 2", "3 late on 30"])
 
-    def test_plan_keeps_within_the_cap_and_reviews_the_most_urgent(self):
+    def test_reviews_come_out_of_the_card_count(self):
+        # 20 cards over 1 day, 5 of them reviewable: one 4-card review, 16 on the topic.
         due = {t: (4, practice.review_urgency(2.0, 3, t, False)) for t in range(10, 30)}
-        plan, reviews = practice.plan_assignment_deck({1: 4}, due, {1}, cap=18, room=6, still_needed=12)
-        self.assertEqual(plan, {1: 4})
-        self.assertEqual(list(reviews), [29])  # most overdue; one 4-card review fits 6
-        self.assertLessEqual(sum(plan.values()) + sum(reviews.values()), 18)
+        plan, reviews = practice.plan_assignment_deck(20, 1, [1], {}, due, cap=30, room=5)
+        self.assertEqual(list(reviews), [29])  # the most overdue
+        self.assertEqual(plan, {1: 16})
+        self.assertEqual(sum(plan.values()) + sum(reviews.values()), 20)
+
+    def test_without_due_reviews_the_assignment_gets_every_card(self):
+        plan, reviews = practice.plan_assignment_deck(20, 1, [1], {}, {}, cap=30, room=5)
+        self.assertEqual((plan, reviews), ({1: 20}, {}))
+
+    def test_reviews_leave_the_assignment_a_session_today(self):
+        due = {t: (4, practice.review_urgency(2.0, 3, t, False)) for t in (10, 11)}
+        plan, reviews = practice.plan_assignment_deck(7, 1, [1], {}, due, cap=30, room=5)
+        self.assertEqual(reviews, {})  # 4 cards on the topic leave 3: too few for a review
+        self.assertEqual(plan, {1: 7})
+
+    def test_share_counts_what_was_answered_today(self):
+        # 3 cards on topic 1 and a 4-card review already answered today, of 12.
+        plan, reviews = practice.plan_assignment_deck(12, 1, [1], {1: 3}, {}, cap=30, room=0, reviews_today=4)
+        self.assertEqual((plan, reviews), ({1: 5}, {}))
 
     def test_own_due_topic_gets_a_lapse_review_without_spending_review_room(self):
         due = {1: (practice.LAPSE_REVIEW_CARDS, practice.review_urgency(1.7, 1, 0, True)),
                2: (4, practice.review_urgency(2.5, 3, 1, False))}
-        plan, reviews = practice.plan_assignment_deck({1: 4}, due, {1}, cap=20, room=4, still_needed=10)
+        plan, reviews = practice.plan_assignment_deck(16, 4, [1], {}, due, cap=20, room=4)
         self.assertEqual(plan, {1: 5})
         self.assertEqual(reviews, {2: 4})
 
+    def test_cap_drops_reviews_before_the_assignment(self):
+        due = {2: (4, practice.review_urgency(2.5, 3, 1, False))}
+        plan, reviews = practice.plan_assignment_deck(12, 1, [1], {}, due, cap=8, room=5)
+        self.assertEqual((plan, reviews), ({1: 8}, {}))
+
     def test_trim_never_leaves_a_topic_under_a_session(self):
-        plan, reviews = practice.plan_assignment_deck({1: 4, 2: 4}, {}, {1, 2}, cap=6, room=0, still_needed=8)
+        plan, reviews = practice.plan_assignment_deck(8, 1, [1, 2], {}, {}, cap=6, room=0)
         self.assertEqual(plan, {1: 4})
         self.assertEqual(reviews, {})
 
     def test_a_deck_too_small_for_a_session_still_gets_what_fits(self):
         # A 2-card assignment holds 3 cards: a 4-card sitting is cut to 3.
-        plan, _ = practice.plan_assignment_deck({1: 4}, {}, {1}, cap=3, room=0, still_needed=2)
+        plan, _ = practice.plan_assignment_deck(2, 1, [1], {}, {}, cap=3, room=0)
         self.assertEqual(plan, {1: 3})
 
     def test_a_lapse_that_does_not_fully_fit_gets_a_session(self):
         due = {1: (practice.LAPSE_REVIEW_CARDS, practice.review_urgency(1.7, 1, 0, True))}
-        plan, _ = practice.plan_assignment_deck({2: 4}, due, {1, 2}, cap=8, room=0, still_needed=4)
+        plan, _ = practice.plan_assignment_deck(4, 1, [2, 1], {}, due, cap=8, room=0)
         self.assertEqual(plan, {2: 4, 1: 4})

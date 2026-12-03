@@ -15,6 +15,8 @@ older topics to review. Constraints:
 - C4: struggling students practise more.
 - C5: a single mistake in a day is never punished (no lapse, no ease drop).
 - C6: an assignment's decks never hold more than `practice.max_cards` cards.
+- C7: a student who gets everything right finishes a one-topic assignment at
+  exactly its card count, reviews included.
 """
 from django.test import SimpleTestCase
 
@@ -59,6 +61,15 @@ class DeckSimulationTests(SimpleTestCase):
     def test_c6_assignment_decks_stay_within_max_cards(self):
         self.assertEqual(self.violations["C6"], 0)
         self.assertLessEqual(self.violations["C6 worst"], 1)
+
+    def test_c7_perfect_student_finishes_at_the_card_count(self):
+        sizes = []
+        for _, _, backlog, log in self._each(["perfect"]):
+            for a in log["assignments"]:
+                if a["done"] and len(a["topics"]) == 1:
+                    self.assertEqual(a["deck_used"], a["size"], a)
+                    sizes.append(a["review_used"])
+        self.assertTrue(any(sizes))  # some of those cards were reviews
 
     def test_reviews_still_happen_with_a_backlog(self):
         # Most reviews come within a day of falling due even with 20 older

@@ -379,8 +379,9 @@ class StudentAssignment(models.Model):
     cards). Opening it just routes the student to their normal practice page, so
     there's no separate assignment quiz to store. Every card the student answers
     in their deck while the assignment is in progress bumps `cards_answered`,
-    if it's on one of the assignment's topics (cards
-    after the due date only count if the assignment allows late work).
+    if it's on one of the assignment's topics, or a review of another topic in
+    the assignment's own deck (cards after the due date only count if the
+    assignment allows late work).
     `cards_needed` starts at the assignment's `deck_size` and grows while a
     topic isn't solid (see `practice.cards_needed`); the row is completed when
     the student is solid after `deck_size` cards, or at the maximum

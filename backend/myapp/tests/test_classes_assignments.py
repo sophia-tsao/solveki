@@ -573,17 +573,38 @@ class StartAssignmentTests(TestCase):
     def test_reviews_of_older_topics_fit_the_assignments_budget(self, _gen):
         backlog = self._backlog(20)
         week = timezone.localtime() + timezone.timedelta(days=6)
-        a, _ = self._setup_assignment(deck_size=12, due_at=week)
+        a, _ = self._setup_assignment(deck_size=20, due_at=week)
         self.client.post(f"/assignments/{a['id']}/play/")
         deck = DailyDeck.objects.get(user=self.student, assignment_id=a["id"])
-        self.assertLessEqual(len(deck.problems), 18)
         self.assertFalse(any(p["kind"] == "pool" for p in deck.problems))
-        reviewed = {p["topic_id"] for p in deck.problems} - {self.picked.id}
-        # The most overdue topic gets the one review that fits; the rest stay due.
-        self.assertEqual(reviewed, {backlog[-1].id})
+        reviewed = [p["topic_id"] for p in deck.problems if p["topic_id"] != self.picked.id]
+        # Reviews may take 5 of the 20 cards: the most overdue topic gets the
+        # one 4-card review that fits; the rest stay due.
+        self.assertEqual(reviewed, [backlog[-1].id] * 4)
         self.assertEqual(
             TopicReview.objects.filter(user=self.student, due_date__lte=timezone.localdate()).count(), 20,
         )
+
+    def test_reviews_count_toward_the_card_count(self, _gen):
+        # A 20-card assignment due today with an older topic due: a student
+        # who gets everything right finishes at exactly 20 cards, 4 of them
+        # the review.
+        backlog = self._backlog(1)
+        a, _ = self._setup_assignment(deck_size=20, due_at=self._due_today())
+        self.client.post(f"/assignments/{a['id']}/play/")
+        deck = DailyDeck.objects.get(user=self.student, assignment_id=a["id"])
+        self.assertEqual(len(deck.problems), 20)
+        self.assertEqual(sum(p["topic_id"] == backlog[0].id for p in deck.problems), 4)
+        for n in range(1, 21):
+            data = self._advance(assignment=a)
+            sa = self._row(a)
+            self.assertEqual(sa.cards_answered, n)
+            if n < 20:
+                self.assertEqual(sa.status, StudentAssignment.IN_PROGRESS)
+        self.assertEqual(sa.status, StudentAssignment.COMPLETED)
+        self.assertFalse(sa.max_reached)
+        self.assertEqual((sa.deck_answered, sa.review_answered), (20, 4))
+        self.assertEqual(data["total"], 20)
 
     def test_assignment_reviews_only_the_teachers_earlier_topics(self, _gen):
         # Every topic here is due, but the deck mixes in only what this
@@ -595,7 +616,7 @@ class StartAssignmentTests(TestCase):
         self._given([theirs], teacher=make_teacher())
         later = self._due_topic("Assigned later")
         week = timezone.localtime() + timezone.timedelta(days=6)
-        a, _ = self._setup_assignment(deck_size=12, due_at=week)
+        a, _ = self._setup_assignment(deck_size=20, due_at=week)
         self._given([later], started_at=timezone.now() + timezone.timedelta(hours=1))
         self._deck(a)
         self.assertEqual(self._deck_topics(a), {self.picked.id, earlier.id})
@@ -640,9 +661,9 @@ class StartAssignmentTests(TestCase):
     def test_two_open_assignments_never_share_a_review(self, _gen):
         backlog = self._backlog(4)
         week = timezone.localtime() + timezone.timedelta(days=6)
-        first, _ = self._setup_assignment(deck_size=12, due_at=week)
+        first, _ = self._setup_assignment(deck_size=20, due_at=week)
         other = make_topic(self.course, topic_name="Other", generator_name="gcd")
-        second, _ = self._setup_assignment(deck_size=12, topics=[other], due_at=week)
+        second, _ = self._setup_assignment(deck_size=20, topics=[other], due_at=week)
         self._deck(first)
         self._deck(second)
         reviews = [self._deck_topics(x) - {self.picked.id, other.id} for x in (first, second)]
