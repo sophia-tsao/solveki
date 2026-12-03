@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { apiFetch, localDay } from './auth.js';
 import { BandBar } from './BandBar.jsx';
@@ -29,6 +29,35 @@ function getJson(path) {
 
 const ICON = { crit: '!', warn: '⚑', info: '◎' };
 
+// The "+N" pill after the first few names; hovering or focusing it lists
+// every student, so the teacher sees the whole group without leaving home.
+function MoreStudents({ students, shown }) {
+  const [open, setOpen] = useState(false);
+  const tipId = useId();
+  return (
+    <span
+      className="teacher-pill alert-pill alert-more"
+      tabIndex={0}
+      aria-describedby={open ? tipId : undefined}
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+      onFocus={() => setOpen(true)}
+      onBlur={() => setOpen(false)}
+      onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }}
+    >
+      +{students.length - shown}
+      {open && (
+        <span id={tipId} role="tooltip" className="alert-more-tooltip">
+          <span className="alert-more-title">{plural(students.length, 'student')} missed it</span>
+          <span className="alert-more-list">
+            {students.map((s) => <span key={s.id}>{s.name}</span>)}
+          </span>
+        </span>
+      )}
+    </span>
+  );
+}
+
 // One "needs attention" row: what, why, and the one action to take.
 function Alert({ item, onOpenStudent, onOpenAssignment, onFollowUp, scopeClass }) {
   let icon = ICON[item.severity];
@@ -53,7 +82,7 @@ function Alert({ item, onOpenStudent, onOpenAssignment, onFollowUp, scopeClass }
       <>
         {plural(item.students.length, 'student')} missed it lately · {item.accuracy}% first-try accuracy
         {item.students.slice(0, 4).map((s) => <span key={s.id} className="teacher-pill alert-pill">{s.name}</span>)}
-        {item.students.length > 4 && <span className="teacher-pill alert-pill">+{item.students.length - 4}</span>}
+        {item.students.length > 4 && <MoreStudents students={item.students} shown={4} />}
       </>
     );
     action = { label: 'Assign follow-up', run: () => onFollowUp(item.topic_id, scopeClass || null) };

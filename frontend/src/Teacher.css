@@ -1737,6 +1737,49 @@
   margin-left: 0.3rem;
 }
 
+.alert-more {
+  position: relative;
+  cursor: default;
+}
+
+.alert-more:focus-visible {
+  outline: 2px solid var(--brand-ink);
+  outline-offset: 1px;
+}
+
+.alert-more-tooltip {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+  padding: 0.45rem 0.6rem;
+  border-radius: 8px;
+  background: #111827;
+  color: #f9fafb;
+  font-size: 0.75rem;
+  font-weight: 400;
+  line-height: 1.45;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+
+.alert-more-title {
+  font-weight: 600;
+}
+
+/* Long groups flow into columns so 30 names stay a compact card. */
+.alert-more-list {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  column-gap: 1rem;
+  row-gap: 0.05rem;
+  margin-top: 0.15rem;
+  color: #d1d5db;
+}
+
 .home-due li {
   border-bottom: 1px solid var(--line-soft);
 }

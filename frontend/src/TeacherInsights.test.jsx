@@ -474,6 +474,29 @@ describe('TeacherOverview', () => {
     expect(p.onOpenAssignment).toHaveBeenCalledWith(9, { status: 'not_started', class: 5 });
   });
 
+  it('lists every struggling student when hovering the +N pill', async () => {
+    const students = Array.from({ length: 7 }, (_, i) => ({ id: 20 + i, name: `Student ${20 + i}` }));
+    route({
+      summary: {
+        ...SUMMARY,
+        needs_attention: [{ type: 'trouble_spot', severity: 'info', topic_id: 3, topic_name: 'Ratios', accuracy: 20, students }],
+      },
+    });
+    renderWithClient(<TeacherOverview {...props()} />);
+
+    const more = await screen.findByText('+3');
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.mouseEnter(more);
+    const tip = screen.getByRole('tooltip');
+    expect(tip).toHaveTextContent('7 students missed it');
+    for (const s of students) expect(within(tip).getByText(s.name)).toBeInTheDocument();
+    fireEvent.mouseLeave(more);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+
+    fireEvent.focus(more);
+    expect(screen.getByRole('tooltip')).toBeInTheDocument();
+  });
+
   it('shows what is due soon and the topics to revisit, weakest first', async () => {
     route();
     renderWithClient(<TeacherOverview {...props()} />);
