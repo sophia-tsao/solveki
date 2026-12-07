@@ -10,7 +10,9 @@ import math
 import random
 from fractions import Fraction
 
-from ._format import frac_from, num, pair
+from ._angles import RADIANS, angle_tex, angle_unit, pi_tex
+from . import _accept as accept
+from ._format import frac_from, num
 from ._steps import Steps, paren, tex_frac
 from . import ap_precalc_functions as fn, ap_precalc_matrices as mx, ap_precalc_trig as tr
 from .prealgebra_variants import _table
@@ -52,14 +54,15 @@ def _tandem_from_rates():
     from_text = ", ".join(f"${r}$ on ${iv}$" for r, iv in zip(rates, intervals))
     problem = (
         f"The average rates of change of $f$ on consecutive intervals are {from_text}. Is the graph of $f$ concave up or "
-        "concave down? Answer concave up or concave down."
+        "concave down?"
     )
-    answer = "concave up" if rates[1] > rates[0] else "concave down"
+    forms = accept.choice("concave up" if rates[1] > rates[0] else "concave down", ["concave up", "concave down"])
+    answer = forms[0]
     s = Steps()
     s.step("Concave up means the rate of change is increasing; concave down means it's decreasing.")
     s.step(f"The rates {'increase' if answer == 'concave up' else 'decrease'} from interval to interval.")
     s.answer(answer)
-    return problem, answer, s.done()
+    return problem, answer, s.done(), forms[1:]
 
 
 @fn.pc_second_differences.variant("missing_entry")
@@ -494,17 +497,27 @@ def _sinusoidal_first_time():
 @tr.pc_sinusoid_transformations.variant("dilation_factor")
 def _sinusoid_dilation_factor():
     """Reverse: the horizontal dilation factor from the new period."""
+    unit = angle_unit()
     old = random.choice([360, 180])
     factor = Fraction(random.choice([1, 2, 3, 4, 5, 6]), random.choice([1, 2, 3]))
     new = old * factor
     func = "\\sin" if old == 360 else "\\tan"
-    problem = (
-        f"The graph of $y = {func} x$ (in degrees, period ${old}^\\circ$) is dilated horizontally so its period becomes "
-        f"${num(new)}^\\circ$. By what factor was it dilated? {_FRACTION_HINT}"
-    )
+    if unit == RADIANS:
+        old_tex, new_tex = pi_tex(Fraction(old, 180)), pi_tex(new / 180)
+        problem = (
+            f"The graph of $y = {func} x$ (in radians, period ${old_tex}$) is dilated horizontally so its period becomes "
+            f"${new_tex}$. By what factor was it dilated? {_FRACTION_HINT}"
+        )
+        ratio = rf"\frac{{{new_tex}}}{{{old_tex}}}"
+    else:
+        problem = (
+            f"The graph of $y = {func} x$ (in degrees, period ${old}^\\circ$) is dilated horizontally so its period becomes "
+            f"${num(new)}^\\circ$. By what factor was it dilated? {_FRACTION_HINT}"
+        )
+        ratio = rf"\frac{{{num(new)}}}{{{old}}}"
     solution = frac_from(factor)
     s = Steps()
-    s.step("A horizontal dilation multiplies the period by its factor.", rf"\frac{{{num(new)}}}{{{old}}} = {_tex(factor)}")
+    s.step("A horizontal dilation multiplies the period by its factor.", rf"{ratio} = {_tex(factor)}")
     s.answer(solution)
     return problem, solution, s.done()
 
@@ -512,13 +525,16 @@ def _sinusoid_dilation_factor():
 @tr.pc_tangent_features.variant("count_asymptotes")
 def _tangent_count_asymptotes():
     """Vertical asymptotes of tan(bx) in [0, 360)."""
+    unit = angle_unit()
+    at = lambda deg: angle_tex(deg, unit)  # noqa: E731
     b = random.randint(1, 6)
     count = 2 * b
-    problem = f"How many vertical asymptotes does $y = \\tan({b if b > 1 else ''}x)$ have for $0^\\circ \\leq x < 360^\\circ$?"
+    problem = f"How many vertical asymptotes does $y = \\tan({b if b > 1 else ''}x)$ have for ${at(0)} \\leq x < {at(360)}$?"
     solution = f"{count}"
     s = Steps()
-    s.step(f"$\\tan u$ has an asymptote every $180^\\circ$, at $u = 90^\\circ, 270^\\circ, \\ldots$; here $u = {b}x$ sweeps "
-           f"${360 * b}^\\circ$.", f"\\frac{{{360 * b}}}{{180}} = {count}")
+    sweep = (f"\\frac{{{at(360 * b)}}}{{\\pi}}" if unit == RADIANS else f"\\frac{{{360 * b}}}{{180}}")
+    s.step(f"$\\tan u$ has an asymptote every ${at(180)}$, at $u = {at(90)}, {at(270)}, \\ldots$; here $u = {b}x$ sweeps "
+           f"${at(360 * b)}$.", f"{sweep} = {count}")
     s.answer(solution)
     return problem, solution, s.done()
 
@@ -530,16 +546,28 @@ def _trig_inequality_length():
     func, v, (a, b) = random.choice([("sin", r"\frac{1}{2}", (30, 150)), ("cos", r"\frac{1}{2}", (300, 60)),
                                     ("sin", r"-\frac{1}{2}", (330, 210)), ("cos", r"-\frac{1}{2}", (240, 120)),
                                     ("sin", r"\frac{\sqrt{2}}{2}", (45, 135)), ("cos", r"\frac{\sqrt{3}}{2}", (330, 30))])
+    unit = angle_unit()
     greater = random.random() < 0.5
     inside = (b - a) % 360
     length = inside if greater else 360 - inside
-    problem = (
-        f"For $0^\\circ \\leq x < 360^\\circ$, the solutions of $\\{func} x {'>' if greater else '<'} {v}$ form one or two intervals. "
-        "What is their total length, in degrees?"
-    )
-    solution = f"{length}"
+    if unit == RADIANS:
+        problem = (
+            f"For $0 \\leq x < 2\\pi$, the solutions of $\\{func} x {'>' if greater else '<'} {v}$ form one or two intervals. "
+            f"What is their total length, in radians? {_ROUND}"
+        )
+        solution = num(length * math.pi / 180)
+    else:
+        problem = (
+            f"For $0^\\circ \\leq x < 360^\\circ$, the solutions of $\\{func} x {'>' if greater else '<'} {v}$ form one or two intervals. "
+            "What is their total length, in degrees?"
+        )
+        solution = f"{length}"
     s = Steps()
     s.step(f"$\\{func} x = {v}$ at the boundary angles; the inequality holds on the arcs between them.")
+    if unit == RADIANS:
+        s.step("Add the lengths of the arcs where it holds.", rf"{angle_tex(length, unit)} \approx {solution}")
+        s.answer(solution, lead=_ROUNDED)
+        return problem, solution, s.done()
     s.step("Add the lengths of the arcs where it holds.", f"{length}")
     s.answer(solution)
     return problem, solution, s.done()
@@ -552,6 +580,18 @@ def _polar_max_angle():
     func = random.choice(["sin", "cos"])
     sign = random.choice([1, -1])
     angle = {("sin", 1): 90, ("sin", -1): 270, ("cos", 1): 360, ("cos", -1): 180}[(func, sign)]
+    unit = angle_unit()
+    if unit == RADIANS:
+        problem = (
+            f"For $r = {a} {'+' if sign > 0 else '-'} {b}\\{func}\\theta$ on $0 < \\theta \\leq 2\\pi$, at what angle is $r$ "
+            f"greatest, in radians? {_ROUND}"
+        )
+        solution = num(angle * math.pi / 180)
+        s = Steps()
+        s.step(f"$r$ is greatest when ${'+' if sign > 0 else '-'}\\{func}\\theta$ is $1$.",
+               rf"\theta = {angle_tex(angle, unit)} \approx {solution}")
+        s.answer(solution, lead=_ROUNDED)
+        return problem, solution, s.done()
     problem = (
         f"For $r = {a} {'+' if sign > 0 else '-'} {b}\\{func}\\theta$ on $0^\\circ < \\theta \\leq 360^\\circ$, at what angle is $r$ "
         "greatest, in degrees?"
@@ -705,132 +745,4 @@ def _vector_valued_time():
 
 # --- Matrices ------------------------------------------------------------------------------------
 
-@mx.pc_inverse_matrix_entry.variant("singular_parameter")
-def _inverse_singular():
-    """For what k is the matrix not invertible?"""
-    while True:
-        a, b, c = _nonzero(-9, 9), _nonzero(-9, 9), _nonzero(-9, 9)
-        if (b * c) % a == 0:
-            break
-    k = b * c // a
-    problem = f"For what value of $k$ does ${_matrix_tex([[a, b], [c, 'k']])}$ have no inverse?"
-    solution = f"{k}"
-    s = Steps()
-    s.step("No inverse when the determinant is $0$.", f"{a}k - ({b})({c}) = 0 \\Rightarrow k = {k}")
-    s.answer(solution)
-    return problem, solution, s.done()
 
-
-@mx.pc_inverse_matrix_entry.variant("inverse_determinant")
-def _inverse_determinant():
-    """det(A^-1) = 1/det(A)."""
-    while True:
-        A = [[random.randint(-6, 6) for _ in range(2)] for _ in range(2)]
-        d = A[0][0] * A[1][1] - A[0][1] * A[1][0]
-        if d:
-            break
-    problem = f"Let $A = {_matrix_tex(A)}$. What is $\\det(A^{{-1}})$? {_FRACTION_HINT}"
-    solution = frac_from(Fraction(1, d))
-    s = Steps()
-    s.step("Find $\\det A$.", f"{A[0][0]}({A[1][1]}) - ({A[0][1]})({A[1][0]}) = {d}")
-    s.step("The inverse's determinant is the reciprocal.", rf"\frac{{1}}{{{d}}}")
-    s.answer(solution)
-    return problem, solution, s.done()
-
-
-@mx.pc_matrix_transform_point.variant("preimage")
-def _matrix_preimage():
-    """Reverse: which point does the matrix send to the given image?"""
-    while True:
-        A = [[random.randint(-4, 4) for _ in range(2)] for _ in range(2)]
-        if A[0][0] * A[1][1] - A[0][1] * A[1][0] in (1, -1):
-            break
-    x, y = random.randint(-6, 6), random.randint(-6, 6)
-    image = (A[0][0] * x + A[0][1] * y, A[1][0] * x + A[1][1] * y)
-    problem = (
-        f"The matrix $A = {_matrix_tex(A)}$ sends a point to $({image[0]}, {image[1]})$. What was the point? Format your answer as (x, y)."
-    )
-    solution = pair(x, y)
-    s = Steps()
-    s.step("Solve $A\\begin{bmatrix} x \\\\ y \\end{bmatrix}$ = the image (multiply by $A^{-1}$).", f"({x}, {y})")
-    s.answer(solution)
-    return problem, solution, s.done()
-
-
-@mx.pc_matrix_transform_point.variant("entry_from_mapping")
-def _matrix_entry_from_mapping():
-    """Reverse: a missing matrix entry from where it sends a point."""
-    a, b, c, d = (random.randint(-5, 5) for _ in range(4))
-    x, y = _nonzero(-5, 5), random.randint(-5, 5)
-    image = (a * x + b * y, c * x + d * y)
-    problem = (
-        f"The matrix ${_matrix_tex([['k', b], [c, d]])}$ sends $({x}, {y})$ to $({image[0]}, {image[1]})$. What is $k$?"
-    )
-    solution = f"{a}"
-    s = Steps()
-    s.step("The first coordinate of the image is the first row times the point.", f"{x}k + {b}({y}) = {image[0]}")
-    s.step("Solve for $k$.", f"k = {a}")
-    s.answer(solution)
-    return problem, solution, s.done()
-
-
-@mx.pc_matrix_composition.variant("order_matters")
-def _matrix_order_matters():
-    """AB and BA usually send a point to different places."""
-    A = [[random.randint(-3, 3) for _ in range(2)] for _ in range(2)]
-    B = [[random.randint(-3, 3) for _ in range(2)] for _ in range(2)]
-    mul = lambda P, v: (P[0][0] * v[0] + P[0][1] * v[1], P[1][0] * v[0] + P[1][1] * v[1])  # noqa: E731
-    v = (random.randint(-4, 4), random.randint(-4, 4))
-    ab = mul(A, mul(B, v))
-    ba = mul(B, mul(A, v))
-    problem = (
-        f"Let $A = {_matrix_tex(A)}$ and $B = {_matrix_tex(B)}$, and $v = ({v[0]}, {v[1]})$. What is the x-coordinate of "
-        "$ABv - BAv$?"
-    )
-    solution = f"{ab[0] - ba[0]}"
-    s = Steps()
-    s.step("Apply $B$ then $A$, and separately $A$ then $B$.", f"ABv = ({ab[0]}, {ab[1]}), \\quad BAv = ({ba[0]}, {ba[1]})")
-    s.step("Subtract the x-coordinates.", f"{ab[0]} - {paren(ba[0])} = {ab[0] - ba[0]}")
-    s.answer(solution)
-    return problem, solution, s.done()
-
-
-@mx.pc_markov_transition.variant("steady_state")
-def _markov_steady_state():
-    """The long-run count at A for a two-state Markov chain."""
-    while True:
-        p = random.choice(range(5, 50, 5))   # leave A
-        q = random.choice(range(5, 50, 5))   # leave B
-        total = random.choice(range(100, 2001, 100))
-        at_a = Fraction(total * q, p + q)
-        if at_a.denominator == 1:
-            break
-    problem = (
-        f"Each week ${p}\\%$ of customers at Store A switch to Store B, and ${q}\\%$ of those at Store B switch to Store A. With "
-        f"${total}$ customers in all, how many will be at Store A in the long run?"
-    )
-    solution = f"{at_a}"
-    s = Steps()
-    s.step("In the long run the flows balance: as many leave A as join it.", f"{num(Fraction(p, 100))}A = {num(Fraction(q, 100))}({total} - A)")
-    s.step("Solve.", rf"A = \frac{{{total} \times {q}}}{{{p} + {q}}} = {at_a}")
-    s.answer(solution)
-    return problem, solution, s.done()
-
-
-@mx.pc_markov_transition.variant("previous_week")
-def _markov_previous_week():
-    """Reverse: last week's count at A from this week's."""
-    stay_a, stay_b = random.choice([60, 70, 80, 90]), random.choice([60, 70, 80, 90])
-    a0, b0 = random.choice(range(100, 1001, 100)), random.choice(range(100, 1001, 100))
-    a1 = (stay_a * a0 + (100 - stay_b) * b0) // 100
-    total = a0 + b0
-    problem = (
-        f"Each week ${stay_a}\\%$ of customers at Store A stay and the rest switch to B; ${stay_b}\\%$ at B stay and the rest switch "
-        f"to A. There are ${total}$ customers in all, and this week Store A has ${a1}$. How many did Store A have last week?"
-    )
-    solution = f"{a0}"
-    s = Steps()
-    s.step("Write this week's count in terms of last week's $a$.", f"{num(Fraction(stay_a, 100))}a + {num(Fraction(100 - stay_b, 100))}({total} - a) = {a1}")
-    s.step("Solve.", f"a = {a0}")
-    s.answer(solution)
-    return problem, solution, s.done()

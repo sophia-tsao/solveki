@@ -778,3 +778,52 @@ describe('MathProblem — review and assignment decks', () => {
     expect(screen.queryByRole('button', { name: 'Finish it now' })).not.toBeInTheDocument();
   });
 });
+
+describe('MathProblem — angle unit', () => {
+  const ANGLE_DECK = {
+    problem: 'Evaluate arcsin(1/2) in degrees.',
+    current_number: 2,
+    total: 3,
+    attempt: 1,
+    angle_unit: 'degrees',
+  };
+
+  it('offers no unit dropdown on a problem without angles', async () => {
+    apiFetch.mockResolvedValueOnce(deckResponse(ACTIVE_DECK));
+    renderWithClient(<MathProblem />);
+    await findQuestion(1, 3);
+    expect(screen.queryByRole('combobox', { name: /angle unit/i })).not.toBeInTheDocument();
+  });
+
+  it('switches the card to radians through the backend', async () => {
+    apiFetch
+      .mockResolvedValueOnce(deckResponse(ANGLE_DECK))
+      .mockResolvedValueOnce(deckResponse({
+        ...ANGLE_DECK,
+        problem: 'Evaluate arcsin(1/2) in radians.',
+        angle_unit: 'radians',
+      }));
+    renderWithClient(<MathProblem />);
+    const select = await screen.findByRole('combobox', { name: /angle unit/i });
+    expect(select).toHaveValue('degrees');
+
+    await userEvent.selectOptions(select, 'radians');
+
+    await waitFor(() => expect(screen.getByRole('combobox', { name: /angle unit/i })).toHaveValue('radians'));
+    const call = apiFetch.mock.calls.find(([url]) => url.startsWith('/deck/angle-unit/'));
+    expect(call[0]).toBe('/deck/angle-unit/?today=2026-07-20&review=1');
+    expect(JSON.parse(call[1].body)).toEqual({ unit: 'radians', from_number: 2 });
+  });
+
+  it('reloads the deck when the switch was for a stale card', async () => {
+    apiFetch
+      .mockResolvedValueOnce(deckResponse(ANGLE_DECK))
+      .mockResolvedValueOnce(deckResponse({}, { ok: false, status: 409 }))
+      .mockResolvedValueOnce(deckResponse(ACTIVE_DECK));
+    renderWithClient(<MathProblem />);
+    const select = await screen.findByRole('combobox', { name: /angle unit/i });
+    await userEvent.selectOptions(select, 'radians');
+    await findQuestion(1, 3);
+    expect(screen.queryByText(/Error/)).not.toBeInTheDocument();
+  });
+});

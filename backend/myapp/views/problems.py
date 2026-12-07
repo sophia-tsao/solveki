@@ -66,14 +66,46 @@ def _truncated_alternatives(solution, cuts):
     return alternatives
 
 
-def _make_problem_for_topic(topic, *, variant=None):
+def _alternatives(solution, accepted, cuts):
+    """Every accepted answer besides `solution`: its other correct forms and truncations.
+
+    `accepted` is the generator's list of equivalent forms (rounded like the
+    solution, `$` stripped); each form, and the solution, may also be typed
+    with its rounded numbers truncated (see `_truncated_alternatives`).
+    Duplicates of the solution or of each other are dropped.
+    """
+    seen = {_squash(solution)}
+    out = []
+    forms = [str(form).replace("$", "").strip() for form in accepted]
+    for form in [solution, *(_round_decimals(f) for f in forms if f)]:
+        for alt in ([] if form is solution else [form]) + _truncated_alternatives(form, cuts):
+            key = _squash(alt)
+            if key not in seen:
+                seen.add(key)
+                out.append(alt)
+    return out
+
+
+def _squash(text):
+    """`text` without whitespace, lowercased: how the grader compares words."""
+    return re.sub(r"\s+", "", text).lower()
+
+
+def _make_problem_for_topic(topic, *, variant=None, angle_unit=None):
     """Generate a single problem for one specific topic.
 
     Returns a dict with 'problem', 'solution', 'alternatives', 'steps', and
-    'topic_id', or None if the topic has no usable generator. `alternatives`
-    lists other accepted answers: the solution with rounded numbers truncated
-    instead (see `_truncated_alternatives`). The `topic_id` ties the stored problem
-    back to the topic it came from, so an answer can be attributed to that topic
+    'topic_id' (plus 'choices', the dropdown options, for a worded answer from
+    a fixed set), or None if the topic has no usable generator. `angle_unit`
+    ("degrees"/"radians", or None for the generator's own) asks for a problem
+    whose angles are in that unit; a problem that could be in either carries
+    'angle_unit' (the unit it's in) and 'variant' (its question type, so the
+    same type can be made again in the other unit; None for a single-type
+    generator), and no such keys otherwise (see generators._angles). `alternatives`
+    lists other accepted answers: the generator's other correct forms of the
+    answer, and each with rounded numbers truncated instead (see
+    `_alternatives`). The `topic_id` ties the stored problem back to the topic
+    it came from, so an answer can be attributed to that topic
     for spaced-repetition scheduling (see myapp.srs); it isn't sent to the
     client. `steps` is the generator's step-by-step explanation (see
     generators._steps), or [] for a generator that doesn't provide one; it's
@@ -84,6 +116,7 @@ def _make_problem_for_topic(topic, *, variant=None):
         return None
     import mathgenerator  # lazy; see module-top note
     from ..generators import LOCAL_GENERATORS  # lazy; see module-top note
+    from ..generators._angles import angle_units  # lazy
     from ..generators._format import track_rounding, truncations  # lazy
     # Prefer our own generators, then fall back to the mathgenerator library.
     generator = LOCAL_GENERATORS.get(name) or getattr(mathgenerator, name, None)
@@ -96,15 +129,28 @@ def _make_problem_for_topic(topic, *, variant=None):
         return None
     # Library generators (and local ones not yet given explanations) return
     # just (problem, solution); ours return (problem, solution, steps).
-    with track_rounding() as rounding:
+    with track_rounding() as rounding, angle_units(angle_unit) as angles:
         # `variant` forces one question type of a multi-variant generator
         # (tests, preview_steps); library generators never receive it.
         kwargs = {} if variant is None else {"variant": variant}
         problem, solution, *rest = generator(**kwargs)
         steps = rest[0] if rest else []
+        # An optional fourth value lists other correct ways to type the answer
+        # (see generators/_accept.py), e.g. "x > 2" for "(2, inf)".
+        accepted = rest[1] if len(rest) > 1 else []
         made = _finish_problem(problem, solution, steps)
-    made["alternatives"] = _truncated_alternatives(made["solution"], truncations(rounding))
+    made["alternatives"] = _alternatives(made["solution"], accepted, truncations(rounding))
+    # A worded answer from a fixed set (see `_accept.choice`) is picked from a
+    # dropdown of these options instead of typed.
+    options = getattr(accepted, "options", None)
+    if options:
+        if _squash(made["solution"]) not in {_squash(o) for o in options}:
+            raise ValueError(f"{name}: solution {made['solution']!r} isn't one of its options {options!r}")
+        made["choices"] = list(options)
     made["topic_id"] = topic.id
+    if angles["used"]:
+        made["angle_unit"] = angles["used"]
+        made["variant"] = variant or angles["variant"]
     return made
 
 

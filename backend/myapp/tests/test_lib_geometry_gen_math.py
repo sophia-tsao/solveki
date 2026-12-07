@@ -17,6 +17,7 @@ from django.test import TestCase
 # Importing the module runs its @register side effects.
 from myapp.generators import lib_geometry_gen  # noqa: F401
 from myapp.generators import LOCAL_GENERATORS
+from myapp.generators._angles import angle_units
 from myapp.generators._variants import classic
 
 SAMPLES = 500
@@ -258,8 +259,7 @@ class PerimeterOfPolygonsTests(TestCase):
 
 class ValidTriangleTests(TestCase):
     PROBLEM = re.compile(
-        r"side lengths \$(?P<a>\d+)\$, \$(?P<b>\d+)\$, and \$(?P<c>\d+)\$\? "
-        r"Type yes or no\."
+        r"side lengths \$(?P<a>\d+)\$, \$(?P<b>\d+)\$, and \$(?P<c>\d+)\$\?$"
     )
 
     def test_validity_matches(self):
@@ -298,3 +298,59 @@ class ArcLengthTests(TestCase):
             expected = theta / 360 * 2 * math.pi * r
             self.assertEqual(solution, _num(expected), problem)
             _assert_typeable(self, solution)
+
+
+class RadianSectorAndArcTests(TestCase):
+    """Sector area and arc length with the central angle in radians (see generators/_angles.py)."""
+
+    def _samples(self, name, pattern):
+        random.seed(0)
+        gen = classic(LOCAL_GENERATORS[name])
+        for _ in range(SAMPLES):
+            with angle_units("radians") as record:
+                problem, solution = gen()[:2]
+            self.assertEqual(record["used"], "radians")
+            m = re.search(pattern, problem)
+            self.assertIsNotNone(m, f"could not parse: {problem!r}")
+            r, theta = int(m.group(1)), Fraction(m.group(2))
+            self.assertTrue(0 < theta < 2 * math.pi, problem)
+            _assert_typeable(self, solution)
+            yield problem, solution, r, theta
+
+    def test_sector_area_in_radians(self):
+        for problem, solution, r, theta in self._samples(
+                "sector_area", r"radius \$(\d+)\$ and central angle \$([\d.]+)\$ radians"):
+            self.assertEqual(solution, _num(Fraction(1, 2) * r * r * theta), problem)
+
+    def test_arc_length_in_radians(self):
+        for problem, solution, r, theta in self._samples(
+                "arc_length", r"radius \$(\d+)\$ and central angle \$([\d.]+)\$ radians"):
+            self.assertEqual(solution, _num(r * theta), problem)
+
+
+# ------------------------------ word answers are dropdowns ------------------------------
+
+class WordAnswerDropdownTests(TestCase):
+    """Word answers are served as a fixed dropdown, and the solution is one of its options."""
+
+    CASES = [
+        ("valid_triangle", "classic", ("yes", "no")),
+    ]
+
+    def test_cards_are_dropdowns(self):
+        import random
+        import re
+        from types import SimpleNamespace
+
+        from myapp.views.problems import _make_problem_for_topic
+
+        for name, variant, options in self.CASES:
+            random.seed(0)
+            seen = set()
+            for _ in range(200):
+                card = _make_problem_for_topic(SimpleNamespace(id=1, generator_name=name), variant=variant)
+                self.assertEqual(card["choices"], list(options), card["problem"])
+                self.assertIn(card["solution"], options, card["problem"])
+                self.assertIsNone(re.search(r"\b(Answer|Type) ", card["problem"]), card["problem"])
+                seen.add(card["solution"])
+            self.assertEqual(seen, set(options), f"{name}[{variant}]")

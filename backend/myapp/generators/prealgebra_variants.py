@@ -10,6 +10,7 @@ import math
 import random
 from fractions import Fraction
 
+from . import _accept as accept
 from ._format import frac_from, num, pair
 from ._steps import Steps, paren
 from . import prealgebra as pre
@@ -22,6 +23,7 @@ from .prealgebra import (
     _money,
     _move_constant,
     _signed,
+    _solution_count_forms,
     _simplify,
     _tex,
     _tex_line,
@@ -483,11 +485,12 @@ def _compare_initial_value(min_val=-9, max_val=9):
     step = random.choice([1, 2])
     xs = [step, 2 * step, 3 * step]
     ys = [mA * x + bA for x in xs]
-    answer = "A" if bA > bB else "B"
+    forms = accept.choice("A" if bA > bB else "B", ["A", "B"])
+    answer = forms[0]
     problem = (
         f"Function A is linear and given by the table ${_table('x', xs, 'y', ys)}$. "
         f"Function B is a line with slope ${mB}$ that crosses the y-axis at ${bB}$. "
-        "Which function has the greater initial value (y-intercept)? Answer A or B."
+        "Which function has the greater initial value (y-intercept)?"
     )
     s = Steps()
     s.step(f"Function A's slope from the table: $y$ changes by ${ys[1] - ys[0]}$ when $x$ "
@@ -497,7 +500,7 @@ def _compare_initial_value(min_val=-9, max_val=9):
     s.step(f"Function B's initial value is ${bB}$. Compare.",
            f"{max(bA, bB)} > {min(bA, bB)}")
     s.answer(answer, lead="The function with the greater initial value is")
-    return problem, answer, s.done()
+    return problem, answer, s.done(), forms[1:]
 
 
 @pre.pre_system_solution_count.variant("no_solution_parameter")
@@ -1537,9 +1540,9 @@ def _system_count_from_descriptions():
         m2, b2 = m1, b1
     problem = (
         f"Line 1 has slope ${m1}$ and y-intercept ${b1}$. Line 2 has slope ${m2}$ and "
-        f"y-intercept ${b2}$. How many solutions does the system of these two lines have? "
-        "Answer one, none, or infinite."
+        f"y-intercept ${b2}$. How many solutions does the system of these two lines have?"
     )
+    forms = _solution_count_forms(kind)
     s = Steps()
     if kind == "one":
         s.step("Different slopes mean the lines cross at exactly one point.")
@@ -1547,8 +1550,8 @@ def _system_count_from_descriptions():
         s.step("Same slope but different y-intercepts: the lines are parallel and never meet.")
     else:
         s.step("Same slope and same y-intercept: it's the same line, so every point is shared.")
-    s.answer(kind)
-    return problem, kind, s.done()
+    s.answer(forms[0])
+    return problem, forms[0], s.done(), forms[1:]
 
 
 @pre.pre_system_solution_count.variant("infinitely_many_parameter")

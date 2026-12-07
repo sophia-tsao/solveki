@@ -17,6 +17,7 @@ from django.test import TestCase
 # Importing the module runs its @register side effects.
 from myapp.generators import lib_angles_gen  # noqa: F401
 from myapp.generators import LOCAL_GENERATORS
+from myapp.generators._angles import angle_units
 from myapp.generators._variants import classic
 from myapp.generators._format import num
 
@@ -260,3 +261,40 @@ class SumOfPolygonAnglesTests(TestCase):
             (n,) = _degrees(r"polygon with \$(\d+)\$ sides", problem, self)
             self.assertGreaterEqual(n, 3)
             self.assertEqual(solution, str((n - 2) * 180), problem)
+
+
+class OtherAngleUnitTests(TestCase):
+    """The classics served in the unit they don't default to (see generators/_angles.py)."""
+
+    def test_angle_btw_vectors_in_degrees(self):
+        random.seed(0)
+        gen = classic(LOCAL_GENERATORS["angle_btw_vectors"])
+        pat = re.compile(r"vectors \(([-\d, ]+)\) and \(([-\d, ]+)\)\. Give your answer in degrees")
+        for _ in range(SAMPLES):
+            with angle_units("degrees") as record:
+                problem, solution = gen()[:2]
+            self.assertEqual(record["used"], "degrees")
+            m = pat.search(problem)
+            self.assertIsNotNone(m, f"could not parse: {problem!r}")
+            a = [int(v) for v in m.group(1).split(", ")]
+            b = [int(v) for v in m.group(2).split(", ")]
+            dot = sum(x * y for x, y in zip(a, b))
+            cos_theta = dot / (math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(x * x for x in b)))
+            expected = num(math.degrees(math.acos(max(-1.0, min(1.0, cos_theta)))))
+            self.assertEqual(solution, expected, f"for {a},{b}: {problem!r}")
+            _assert_typeable(self, problem, solution)
+
+    def test_complex_to_polar_in_degrees(self):
+        random.seed(0)
+        gen = classic(LOCAL_GENERATORS["complex_to_polar"])
+        pat = re.compile(r"number \$(-?\d+)([+-]\d+)i\$.*\(in degrees\)")
+        for _ in range(SAMPLES):
+            with angle_units("degrees") as record:
+                problem, solution = gen()[:2]
+            self.assertEqual(record["used"], "degrees")
+            m = pat.search(problem)
+            self.assertIsNotNone(m, f"could not parse: {problem!r}")
+            a, b = int(m.group(1)), int(m.group(2))
+            expected = f"{num(math.sqrt(a * a + b * b))}, {num(math.degrees(math.atan2(b, a)))}"
+            self.assertEqual(solution, expected, f"for {a},{b}: {problem!r}")
+            _assert_typeable(self, problem, solution)

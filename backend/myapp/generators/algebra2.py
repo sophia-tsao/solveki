@@ -1282,56 +1282,6 @@ def alg2_solve_system_three(max_coeff=3, min_sol=-4, max_sol=4):
 
 @register
 @with_variants
-def alg2_matrix_operation(min_v=-6, max_v=6):
-    r"""Matrix Operation (2x2)
-
-    | Ex. Problem | Ex. Solution |
-    | --- | --- |
-    | Let $A=[[1, 2], [3, 4]]$ and $B=[[5, 6], [7, 8]]$. Compute A+B. Give the entry in row 1, column 2. | $8$ |
-
-    Add or multiply two 2x2 integer matrices and report a single requested
-    entry, so the answer is an integer.
-    """
-    A = [[random.randint(min_v, max_v) for _ in range(2)] for _ in range(2)]
-    B = [[random.randint(min_v, max_v) for _ in range(2)] for _ in range(2)]
-    op = random.choice(["add", "multiply"])
-    i = random.choice([1, 2])
-    j = random.choice([1, 2])
-    if op == "add":
-        entry = A[i - 1][j - 1] + B[i - 1][j - 1]
-        verb = "Compute A+B."
-    else:
-        entry = sum(A[i - 1][k] * B[k][j - 1] for k in range(2))
-        verb = "Compute the product AB."
-    a_str = f"[[{A[0][0]}, {A[0][1]}], [{A[1][0]}, {A[1][1]}]]"
-    b_str = f"[[{B[0][0]}, {B[0][1]}], [{B[1][0]}, {B[1][1]}]]"
-    problem = (
-        f"Let $A={a_str}$ and $B={b_str}$. {verb} "
-        f"Give the entry in row {i}, column {j} (an integer)."
-    )
-    solution = f"${entry}$"
-
-    s = Steps()
-    s.step("Write the matrices.", rf"A = {_matrix(A)}, \quad B = {_matrix(B)}")
-    if op == "add":
-        s.step(f"To add matrices, add the entries in the same position. In row {i}, "
-               f"column {j}:",
-               f"{A[i - 1][j - 1]} + {paren(B[i - 1][j - 1])} = {entry}")
-    else:
-        row = A[i - 1]
-        col = [B[0][j - 1], B[1][j - 1]]
-        s.step(f"The row {i}, column {j} entry of $AB$ combines row {i} of $A$ with "
-               f"column {j} of $B$.",
-               rf"{_matrix([row])} \text{{ and }} {_matrix([[col[0]], [col[1]]])}")
-        s.step("Multiply matching entries and add.",
-               rf"{row[0]} \cdot {paren(col[0])} + {row[1]} \cdot {paren(col[1])} "
-               f"= {row[0] * col[0]} + {paren(row[1] * col[1])} = {entry}")
-    s.answer(solution)
-    return problem, solution, s.done()
-
-
-@register
-@with_variants
 def alg2_solve_polynomial_factoring(min_root=-5, max_root=5):
     r"""Solve a Polynomial by Factoring
 

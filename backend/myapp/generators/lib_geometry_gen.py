@@ -26,8 +26,10 @@ import math
 import random
 from fractions import Fraction
 
+from ._angles import DEGREES, RADIANS, angle_unit
 from ._registry import register
 from ._variants import with_variants
+from . import _accept as accept
 from ._format import num, pair, frac_from
 from ._steps import Steps, paren, tex_frac
 
@@ -73,6 +75,13 @@ def rounded_answer(s, solution, value):
     if float(value) == float(solution):
         return s.answer(solution)
     return s.answer(solution, lead=_ROUNDED_LEAD)
+
+
+def radian_central_angle(min_deg, max_deg):
+    """A central angle in two-decimal radians spanning ``[min_deg, max_deg]`` degrees, exactly."""
+    lo = math.ceil(math.radians(min_deg) * 100)
+    hi = math.floor(math.radians(max_deg) * 100)
+    return Fraction(random.randint(lo, hi), 100)
 
 
 def _times_pi(s, symbol, solution):
@@ -195,7 +204,26 @@ def sector_area(min_radius=1, max_radius=20, min_angle=1, max_angle=359):
     Overrides the stock version. Sector area $= (\theta/360)\,\pi r^2$ for an
     angle in degrees; decimal answer, so the problem states the rounding.
     """
+    unit = angle_unit(DEGREES)
     r = random.randint(min_radius, max_radius)
+    if unit == RADIANS:
+        theta = radian_central_angle(min_angle, max_angle)
+        area = Fraction(1, 2) * r * r * theta
+        problem = (
+            f"Find the area of a sector with radius ${r}$ and central angle "
+            f"${num(theta)}$ radians. {_ROUND_HINT}"
+        )
+        solution = num(area)
+        s = Steps()
+        s.formula(
+            r"With the central angle $\theta$ in radians, the sector is the fraction "
+            r"$\frac{\theta}{2\pi}$ of the circle, so its area",
+            r"A = \frac{\theta}{2\pi} \cdot \pi r^2 = \frac{1}{2}r^2\theta",
+        )
+        s.substitute(rf"A = \frac{{1}}{{2}}({r})^2({num(theta)})")
+        s.step("Multiply.", rf"A = {num(area)}")
+        rounded_answer(s, solution, area)
+        return problem, solution, s.done()
     theta = random.randint(min_angle, max_angle)
     area = (theta / 360) * math.pi * r * r
     problem = (
@@ -455,7 +483,7 @@ def valid_triangle(min_side=1, max_side=50):
 
     | Ex. Problem | Ex. Solution |
     | --- | --- |
-    | Can a triangle have side lengths $7$, $10$, and $20$? Type yes or no. | no |
+    | Can a triangle have side lengths $7$, $10$, and $20$? | no |
 
     Overrides the stock version, whose answer ``$Yes$`` doesn't say what to
     type. By the Triangle Inequality, three lengths form a triangle exactly
@@ -467,11 +495,9 @@ def valid_triangle(min_side=1, max_side=50):
     c = random.randint(min_side, max_side)
     short1, short2, longest = sorted((a, b, c))
     exists = short1 + short2 > longest
-    problem = (
-        f"Can a triangle have side lengths ${a}$, ${b}$, and ${c}$? "
-        f"Type yes or no."
-    )
-    solution = "yes" if exists else "no"
+    problem = f"Can a triangle have side lengths ${a}$, ${b}$, and ${c}$?"
+    forms = accept.yes_no(exists)
+    solution = forms[0]
 
     total = short1 + short2
     s = Steps()
@@ -493,7 +519,7 @@ def valid_triangle(min_side=1, max_side=50):
                "These sides can't form a triangle.",
                rf"{total} {relation} {longest}")
     s.answer(solution)
-    return problem, solution, s.done()
+    return problem, solution, s.done(), forms[1:]
 
 
 @register
@@ -509,7 +535,25 @@ def arc_length(min_radius=1, max_radius=20, min_angle=1, max_angle=359):
     five-decimal number. Arc length $= (\theta/360) \cdot 2\pi r$ for an angle
     in degrees; the problem states the rounding.
     """
+    unit = angle_unit(DEGREES)
     r = random.randint(min_radius, max_radius)
+    if unit == RADIANS:
+        theta = radian_central_angle(min_angle, max_angle)
+        length = r * theta
+        problem = (
+            f"Find the length of an arc of a circle with radius ${r}$ and central "
+            f"angle ${num(theta)}$ radians. {_ROUND_HINT}"
+        )
+        solution = num(length)
+        s = Steps()
+        s.formula(
+            r"With the central angle $\theta$ in radians, the arc is the fraction "
+            r"$\frac{\theta}{2\pi}$ of the circumference, so its length",
+            r"L = \frac{\theta}{2\pi} \cdot 2\pi r = r\theta",
+        )
+        s.substitute(rf"L = {r}({num(theta)}) = {num(length)}")
+        rounded_answer(s, solution, length)
+        return problem, solution, s.done()
     theta = random.randint(min_angle, max_angle)
     exact = Fraction(theta * 2 * r, 360)
     length = float(exact) * math.pi

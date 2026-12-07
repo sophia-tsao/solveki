@@ -8,6 +8,8 @@ import math
 import random
 from fractions import Fraction
 
+from ._angles import RADIANS, angle_tex, angle_unit, pi_tex, unit_word
+from . import _accept as accept
 from ._format import frac_from, num, pair
 from ._steps import Steps, paren, tex_frac
 from . import ap_precalc_trig
@@ -32,17 +34,44 @@ def _factor(r):
     return "x" if r == 0 else (f"(x - {r})" if r > 0 else f"(x + {-r})")
 
 
+def _turn(unit):
+    r"""The interval of one full turn as LaTeX: ``[0^\circ, 360^\circ)`` or ``[0, 2\pi)``."""
+    return r"[0, 2\pi)" if unit == RADIANS else r"[0^\circ, 360^\circ)"
+
+
+def _exact_answer(s, deg, unit, solution, lead="The answer is"):
+    """Close on an exact angle answer (whole degrees `deg`): in radians, as a rounded decimal."""
+    if unit == RADIANS:
+        if deg:
+            s.step("Write the angle as a decimal number of radians.",
+                   rf"{angle_tex(deg, RADIANS)} \approx {num(math.radians(deg))}")
+        lead = _ROUNDED
+    s.answer(solution, lead=lead)
+
+
+def _deg_sign(unit):
+    r"""``^\circ`` after a decimal angle in degrees; nothing in radians."""
+    return "" if unit == RADIANS else r"^\circ"
+
+
+def _angle_value(deg, unit):
+    """An exact angle answer (whole degrees) as served: ``135`` or ``2.356``."""
+    return num(math.radians(deg)) if unit == RADIANS else f"{deg}"
+
+
 # --- Triangles ---------------------------------------------------------------------------
 
 @pc.pc_law_of_sines.variant("ambiguous_case")
 def _sines_ambiguous_case():
     """SSA: how many triangles fit (0, 1 or 2)?"""
+    unit = angle_unit()
     while True:
-        A = random.randint(20, 150)
+        rad_a, A = pc._triangle_angle(20, 150, unit)
         b = random.randint(4, 20)
         a = random.randint(2, 25)
-        h = b * math.sin(math.radians(A))
-        if A < 90:
+        h = b * math.sin(rad_a)
+        acute = rad_a < math.pi / 2
+        if acute:
             if abs(a - h) < 0.05 or a == b:
                 continue
             count = 0 if a < h else (2 if a < b else 1)
@@ -52,14 +81,14 @@ def _sines_ambiguous_case():
             count = 1 if a > b else 0
         break
     problem = (
-        f"In triangle $ABC$, angle $A = {A}^\\circ$, side $a = {a}$ (opposite $A$), and side $b = {b}$. How many "
+        f"In triangle $ABC$, angle $A = {A}${pc._unit_suffix(unit)}, side $a = {a}$ (opposite $A$), and side $b = {b}$. How many "
         "different triangles fit this information? Answer 0, 1, or 2."
     )
     solution = f"{count}"
     s = Steps()
-    if A < 90:
+    if acute:
         s.step("With an acute angle, compare $a$ with the height $h = b\\sin A$ and with $b$.",
-               rf"h = {b}\sin {A}^\circ \approx {num(h)}")
+               rf"h = {b}\sin {A} \approx {num(h)}")
         s.step("$a < h$: no triangle. $h < a < b$: two triangles. $a \\geq b$: one triangle.")
     else:
         s.step("With an obtuse angle, the side opposite it must be the longest: one triangle if $a > b$, else none.")
@@ -74,12 +103,16 @@ def _cosines_angle_from_sides():
         a, b, c = (random.randint(2, 20) for _ in range(3))
         if a + b > c and a + c > b and b + c > a:
             break
-    C = math.degrees(math.acos((a * a + b * b - c * c) / (2 * a * b)))
-    problem = f"A triangle has sides $a = {a}$, $b = {b}$, and $c = {c}$. Find angle $C$ (opposite side $c$) in degrees. {_ROUND}"
+    unit = angle_unit()
+    C = math.acos((a * a + b * b - c * c) / (2 * a * b))
+    if unit != RADIANS:
+        C = math.degrees(C)
+    problem = f"A triangle has sides $a = {a}$, $b = {b}$, and $c = {c}$. Find angle $C$ (opposite side $c$) in {unit_word(unit)}. {_ROUND}"
     solution = num(C)
     s = Steps()
     s.formula("The law of cosines solved for the angle", rf"\cos C = \frac{{a^2 + b^2 - c^2}}{{2ab}} = \frac{{{a * a + b * b - c * c}}}{{{2 * a * b}}}")
-    s.step("Take the inverse cosine.", rf"C \approx {solution}^\circ")
+    s.step(f"Take the inverse cosine (calculator in {pc._calculator_mode(unit)}).",
+           rf"C \approx {solution}{_deg_sign(unit)}")
     s.answer(solution, lead=_ROUNDED)
     return problem, solution, s.done()
 
@@ -87,18 +120,21 @@ def _cosines_angle_from_sides():
 @pc.pc_oblique_triangle_area.variant("side_from_area")
 def _oblique_side_from_area():
     """Reverse: a side from the area and the included angle."""
+    unit = angle_unit()
     C = random.choice([30, 90, 150])
+    c_tex = angle_tex(C, unit)
     sin_c = Fraction(1, 2) if C != 90 else Fraction(1)
     a, b = random.randint(2, 20), random.randint(2, 20)
     area = Fraction(1, 2) * a * b * sin_c
     problem = (
-        f"A triangle has sides $a = {a}$ and $b$ with included angle $C = {C}^\\circ$. Its area is ${num(area)}$. What "
+        f"A triangle has sides $a = {a}$ and $b$ with included angle $C = {c_tex}$. Its area is ${num(area)}$. What "
         "is $b$?"
     )
     solution = f"{b}"
+    sin_arg = c_tex if unit != RADIANS else rf"\left({c_tex}\right)"
     s = Steps()
     s.formula("The area of a triangle from two sides and the included angle", rf"A = \frac{{1}}{{2}}ab\sin C")
-    s.substitute(rf"{num(area)} = \frac{{1}}{{2}}({a})b\sin {C}^\circ = {num(Fraction(a, 2) * sin_c)}b")
+    s.substitute(rf"{num(area)} = \frac{{1}}{{2}}({a})b\sin {sin_arg} = {num(Fraction(a, 2) * sin_c)}b")
     s.step("Solve for $b$.", f"b = {b}")
     s.answer(solution)
     return problem, solution, s.done()
@@ -109,21 +145,33 @@ def _oblique_side_from_area():
 @pc.pc_inverse_trig.variant("range_restriction")
 def _inverse_range_restriction():
     """An inverse function undoes its function only on its restricted range."""
+    unit = angle_unit()
+    # Radians use multiples of pi/12, which read cleanly as fractions of pi.
+    step = 15 if unit == RADIANS else 5
     kind = random.choice(["sin", "cos", "tan"])
     if kind == "sin":
-        t = random.choice(range(95, 180, 5))
-        answer, why = 180 - t, f"$\\sin {t}^\\circ = \\sin {180 - t}^\\circ$, and arcsin returns angles from $-90^\\circ$ to $90^\\circ$."
+        t = random.choice(range(95 + (-95) % step, 180, step))
+        answer, same, lo, hi, between = 180 - t, 180 - t, -90, 90, "from {lo} to {hi}"
     elif kind == "cos":
-        t = random.choice(range(185, 360, 5))
-        answer, why = 360 - t, f"$\\cos {t}^\\circ = \\cos {360 - t}^\\circ$, and arccos returns angles from $0^\\circ$ to $180^\\circ$."
+        t = random.choice(range(185 + (-185) % step, 360, step))
+        answer, same, lo, hi, between = 360 - t, 360 - t, 0, 180, "from {lo} to {hi}"
     else:
-        t = random.choice([v for v in range(95, 270, 5) if v != 180])
-        answer, why = t - 180, f"$\\tan {t}^\\circ = \\tan {t - 180}^\\circ$, and arctan returns angles between $-90^\\circ$ and $90^\\circ$."
-    problem = f"Evaluate $\\arc{kind}(\\{kind} {t}^\\circ)$ in degrees."
-    solution = f"{answer}"
+        t = random.choice([v for v in range(95 + (-95) % step, 270, step) if v != 180])
+        answer, same, lo, hi, between = t - 180, t - 180, -90, 90, "between {lo} and {hi}"
+    a = lambda d: angle_tex(d, unit)  # noqa: E731
+    # Function application: a fraction of pi goes in parentheses.
+    f = (lambda d: f"{a(d)}") if unit != RADIANS else (lambda d: rf"\left({a(d)}\right)")  # noqa: E731
+    span = between.format(lo=f"${a(lo)}$", hi=f"${a(hi)}$")
+    why = f"$\\{kind} {f(t)} = \\{kind} {f(same)}$, and arc{kind} returns angles {span}."
+    if unit == RADIANS:
+        problem = (f"Evaluate $\\arc{kind}\\left(\\{kind} {a(t)}\\right)$ in radians. "
+                   f"Round your answer to the nearest thousandth.")
+    else:
+        problem = f"Evaluate $\\arc{kind}(\\{kind} {t}^\\circ)$ in degrees."
+    solution = _angle_value(answer, unit)
     s = Steps()
     s.step(why)
-    s.answer(solution)
+    _exact_answer(s, answer, unit, solution)
     return problem, solution, s.done()
 
 
@@ -136,14 +184,20 @@ _COS = {0: Fraction(1), 60: Fraction(1, 2), 90: Fraction(0), 120: Fraction(-1, 2
 @pc.pc_double_angle.variant("recognize_identity")
 def _double_angle_recognize():
     r"""$2\sin\theta\cos\theta = \sin 2\theta$ and $\cos^2\theta - \sin^2\theta = \cos 2\theta$."""
+    unit = angle_unit()
+    if unit == RADIANS:
+        # A fraction of pi goes in parentheses; the half angle is still exact (k pi / 12).
+        a = lambda d: rf"\left({angle_tex(d, RADIANS)}\right)"  # noqa: E731
+        half = lambda d: rf"\left({pi_tex(Fraction(d, 360))}\right)"  # noqa: E731
+    else:
+        a = lambda d: rf"{d}^\circ"  # noqa: E731
+        half = lambda d: rf"{num(Fraction(d, 2))}^\circ"  # noqa: E731
     if random.random() < 0.5:
         double = random.choice([d for d in _SIN if d])
-        t = Fraction(double, 2)
-        expr, value, name = rf"2\sin {num(t)}^\circ \cos {num(t)}^\circ", _SIN[double], rf"\sin {double}^\circ"
+        expr, value, name = rf"2\sin {half(double)} \cos {half(double)}", _SIN[double], rf"\sin {a(double)}"
     else:
         double = random.choice([d for d in _COS if d])
-        t = Fraction(double, 2)
-        expr, value, name = rf"\cos^2 {num(t)}^\circ - \sin^2 {num(t)}^\circ", _COS[double], rf"\cos {double}^\circ"
+        expr, value, name = rf"\cos^2 {half(double)} - \sin^2 {half(double)}", _COS[double], rf"\cos {a(double)}"
     problem = f"Evaluate ${expr}$ without a calculator. {_FRACTION_HINT}"
     solution = frac_from(value)
     s = Steps()
@@ -156,27 +210,32 @@ def _double_angle_recognize():
 @pc.pc_sum_difference_values.variant("recognize_identity")
 def _sum_difference_recognize():
     r"""$\cos A\cos B + \sin A\sin B = \cos(A - B)$, and friends."""
+    unit = angle_unit()
     form = random.choice(["cos_diff", "cos_sum", "sin_sum", "sin_diff"])
     table = _COS if form.startswith("cos") else _SIN
     target = random.choice(list(table))
-    B = random.choice(range(5, 80, 5))
+    # Radians use multiples of pi/12, which read cleanly as fractions of pi.
+    B = random.choice(range(15, 80, 15) if unit == RADIANS else range(5, 80, 5))
     A = target - B if form.endswith("sum") else target + B
     A %= 360
+    t = lambda d: angle_tex(d, unit)  # noqa: E731
+    # A function's argument: a fraction of pi goes in parentheses.
+    f = (lambda d: rf"\left({t(d)}\right)") if unit == RADIANS else t  # noqa: E731
     if form == "cos_diff":
-        expr, name = rf"\cos {A}^\circ \cos {B}^\circ + \sin {A}^\circ \sin {B}^\circ", rf"\cos({A}^\circ - {B}^\circ)"
+        expr, name = rf"\cos {f(A)} \cos {f(B)} + \sin {f(A)} \sin {f(B)}", rf"\cos({t(A)} - {t(B)})"
     elif form == "cos_sum":
-        expr, name = rf"\cos {A}^\circ \cos {B}^\circ - \sin {A}^\circ \sin {B}^\circ", rf"\cos({A}^\circ + {B}^\circ)"
+        expr, name = rf"\cos {f(A)} \cos {f(B)} - \sin {f(A)} \sin {f(B)}", rf"\cos({t(A)} + {t(B)})"
     elif form == "sin_sum":
-        expr, name = rf"\sin {A}^\circ \cos {B}^\circ + \cos {A}^\circ \sin {B}^\circ", rf"\sin({A}^\circ + {B}^\circ)"
+        expr, name = rf"\sin {f(A)} \cos {f(B)} + \cos {f(A)} \sin {f(B)}", rf"\sin({t(A)} + {t(B)})"
     else:
-        expr, name = rf"\sin {A}^\circ \cos {B}^\circ - \cos {A}^\circ \sin {B}^\circ", rf"\sin({A}^\circ - {B}^\circ)"
+        expr, name = rf"\sin {f(A)} \cos {f(B)} - \cos {f(A)} \sin {f(B)}", rf"\sin({t(A)} - {t(B)})"
     value = table[target]
     func = r"\cos" if form.startswith("cos") else r"\sin"
     problem = f"Evaluate ${expr}$ without a calculator. {_FRACTION_HINT}"
     solution = frac_from(value)
     s = Steps()
     s.step("Recognize a sum or difference identity.", f"{expr} = {name}")
-    s.step("Evaluate.", rf"{name} = {func} {target}^\circ = {_tex(value)}")
+    s.step("Evaluate.", rf"{name} = {func} {f(target)} = {_tex(value)}")
     s.answer(solution)
     return problem, solution, s.done()
 
@@ -184,6 +243,7 @@ def _sum_difference_recognize():
 @pc.pc_half_angle_values.variant("exact_from_triple")
 def _half_angle_exact():
     r"""An exact half-angle value: $\cos\theta = 7/25 \Rightarrow \sin(\theta/2) = 3/5$."""
+    unit = angle_unit()
     p, q, r = random.choice(_TRIPLES)
     u, v = (p, q) if random.random() < 0.5 else (q, p)
     sin_half, cos_half = Fraction(u, r), Fraction(v, r)   # theta/2 is acute: the triple's legs
@@ -191,7 +251,8 @@ def _half_angle_exact():
     ask_sin = random.random() < 0.5
     value = sin_half if ask_sin else cos_half
     problem = (
-        f"An angle $\\theta$ between $0^\\circ$ and $180^\\circ$ has $\\cos\\theta = {frac_from(cos_t)}$. Find "
+        f"An angle $\\theta$ between ${angle_tex(0, unit)}$ and ${angle_tex(180, unit)}$ "
+        f"has $\\cos\\theta = {frac_from(cos_t)}$. Find "
         f"$\\{'sin' if ask_sin else 'cos'}\\frac{{\\theta}}{{2}}$. {_FRACTION_HINT}"
     )
     solution = frac_from(value)
@@ -200,7 +261,7 @@ def _half_angle_exact():
         s.formula("The half-angle formula", rf"\sin\frac{{\theta}}{{2}} = \sqrt{{\frac{{1 - \cos\theta}}{{2}}}} = \sqrt{{{_tex((1 - cos_t) / 2)}}}")
     else:
         s.formula("The half-angle formula", rf"\cos\frac{{\theta}}{{2}} = \sqrt{{\frac{{1 + \cos\theta}}{{2}}}} = \sqrt{{{_tex((1 + cos_t) / 2)}}}")
-    s.step("Half of an angle under $180^\\circ$ is acute, so take the positive root.", f"{_tex(value)}")
+    s.step(f"Half of an angle under ${angle_tex(180, unit)}$ is acute, so take the positive root.", f"{_tex(value)}")
     s.answer(solution)
     return problem, solution, s.done()
 
@@ -208,6 +269,7 @@ def _half_angle_exact():
 @pc.pc_solve_trig_equation.variant("count_solutions")
 def _trig_count_solutions():
     """How many solutions sin(kx) = v (or cos, tan) has in [0, 360)."""
+    unit = angle_unit()
     func = random.choice(["sin", "cos", "tan"])
     k = random.randint(1, 4)
     if func == "tan":
@@ -217,15 +279,15 @@ def _trig_count_solutions():
                                     (r"\frac{\sqrt{2}}{2}", 2)])
     count = k * per
     arg = "x" if k == 1 else f"{k}x"
-    problem = f"How many solutions does $\\{func}({arg}) = {v_tex}$ have for $x$ in $[0^\\circ, 360^\\circ)$?"
+    problem = f"How many solutions does $\\{func}({arg}) = {v_tex}$ have for $x$ in ${_turn(unit)}$?"
     solution = f"{count}"
     s = Steps()
     if func == "tan":
-        s.step(f"$\\tan u = {v_tex}$ has one solution every $180^\\circ$, so $2$ in each full turn.")
+        s.step(f"$\\tan u = {v_tex}$ has one solution every ${angle_tex(180, unit)}$, so $2$ in each full turn.")
     else:
         s.step(f"$\\{func} u = {v_tex}$ has {'two solutions' if per == 2 else 'one solution'} in each full turn.")
     if k > 1:
-        s.step(f"As $x$ runs over $[0^\\circ, 360^\\circ)$, $u = {k}x$ runs over ${k}$ full turns.", f"{k} \\times {per} = {count}")
+        s.step(f"As $x$ runs over ${_turn(unit)}$, $u = {k}x$ runs over ${k}$ full turns.", f"{k} \\times {per} = {count}")
     s.answer(solution)
     return problem, solution, s.done()
 
@@ -235,17 +297,19 @@ def _trig_count_solutions():
 @pc.pc_polar_to_rectangular.variant("negative_radius")
 def _polar_negative_radius():
     """A negative r points the opposite way from the angle."""
+    unit = angle_unit()
     r = -random.randint(1, 9)
     t = random.choice(range(0, 360, 15))
     x, y = r * math.cos(math.radians(t)), r * math.sin(math.radians(t))
     problem = (
-        f"Convert the polar coordinates $(r, \\theta) = ({r}, {t}^\\circ)$ to rectangular coordinates, rounded to the "
+        f"Convert the polar coordinates $(r, \\theta) = ({r}, {angle_tex(t, unit)})$ to rectangular coordinates, rounded to the "
         "nearest thousandth. Format your answer as (x, y)."
     )
     solution = pair(x, y)
+    arg = angle_tex(t, unit) if unit != RADIANS else rf"\left({angle_tex(t, unit)}\right)"
     s = Steps()
     s.step("A negative $r$ means go the distance $|r|$ in the opposite direction; the formulas handle it.",
-           rf"x = {r}\cos {t}^\circ \approx {num(x)}, \quad y = {r}\sin {t}^\circ \approx {num(y)}")
+           rf"x = {r}\cos {arg} \approx {num(x)}, \quad y = {r}\sin {arg} \approx {num(y)}")
     s.answer(solution)
     return problem, solution, s.done()
 
@@ -253,17 +317,24 @@ def _polar_negative_radius():
 @pc.pc_rectangular_to_polar.variant("angle_by_quadrant")
 def _rectangular_angle_by_quadrant():
     """The polar angle in [0, 360), placed in the right quadrant."""
+    unit = angle_unit()
     x, y = _nonzero(-9, 9), _nonzero(-9, 9)
-    theta = math.degrees(math.atan2(y, x)) % 360
+    if unit == RADIANS:
+        theta, ref = math.atan2(y, x) % (2 * math.pi), math.atan(abs(y / x))
+        turn = r"2\pi"
+    else:
+        theta, ref = math.degrees(math.atan2(y, x)) % 360, math.degrees(math.atan(abs(y / x)))
+        turn = "360"
     problem = (
-        f"The point $({x}, {y})$ is written in polar form with $r > 0$. What is $\\theta$, in degrees between $0$ and "
-        f"$360$? {_ROUND}"
+        f"The point $({x}, {y})$ is written in polar form with $r > 0$. What is $\\theta$, in {unit_word(unit)} between $0$ and "
+        f"${turn}$? {_ROUND}"
     )
     solution = num(theta)
     quadrant = {(True, True): "I", (False, True): "II", (False, False): "III", (True, False): "IV"}[(x > 0, y > 0)]
+    sign = _deg_sign(unit)
     s = Steps()
-    s.step(f"The point is in quadrant {quadrant}. The reference angle is", rf"\tan^{{-1}}\left|\frac{{{y}}}{{{x}}}\right| \approx {num(math.degrees(math.atan(abs(y / x))))}^\circ")
-    s.step(f"Place it in quadrant {quadrant}.", rf"\theta \approx {solution}^\circ")
+    s.step(f"The point is in quadrant {quadrant}. The reference angle is", rf"\tan^{{-1}}\left|\frac{{{y}}}{{{x}}}\right| \approx {num(ref)}{sign}")
+    s.step(f"Place it in quadrant {quadrant}.", rf"\theta \approx {solution}{sign}")
     s.answer(solution, lead=_ROUNDED)
     return problem, solution, s.done()
 
@@ -732,19 +803,24 @@ def _partial_fraction_sum():
 @pc.pc_law_of_sines.variant("find_angle")
 def _sines_find_angle():
     """Reverse: an angle from two sides and a non-included angle (one triangle)."""
+    unit = angle_unit()
     while True:
-        A = random.randint(20, 80)
+        rad_a, A = pc._triangle_angle(20, 80, unit)
         a, b = random.randint(5, 25), random.randint(3, 20)
         if a >= b:   # the side opposite the known angle is the longer one: a single triangle
             break
-    B = math.degrees(math.asin(b * math.sin(math.radians(A)) / a))
+    B = math.asin(b * math.sin(rad_a) / a)
+    if unit != RADIANS:
+        B = math.degrees(B)
     problem = (
-        f"In triangle $ABC$, angle $A = {A}^\\circ$, side $a = {a}$, and side $b = {b}$. Find angle $B$ in degrees. {_ROUND}"
+        f"In triangle $ABC$, angle $A = {A}${pc._unit_suffix(unit)}, side $a = {a}$, and side $b = {b}$. "
+        f"Find angle $B$ in {unit_word(unit)}. {_ROUND}"
     )
     solution = num(B)
     s = Steps()
-    s.formula("The law of sines", rf"\frac{{\sin B}}{{{b}}} = \frac{{\sin {A}^\circ}}{{{a}}}")
-    s.step("Solve for $B$. Since $b \\leq a$, $B$ is acute.", rf"B = \sin^{{-1}}\left(\frac{{{b}\sin {A}^\circ}}{{{a}}}\right) \approx {solution}^\circ")
+    s.formula("The law of sines", rf"\frac{{\sin B}}{{{b}}} = \frac{{\sin {A}}}{{{a}}}")
+    s.step(f"Solve for $B$ (calculator in {pc._calculator_mode(unit)}). Since $b \\leq a$, $B$ is acute.",
+           rf"B = \sin^{{-1}}\left(\frac{{{b}\sin {A}}}{{{a}}}\right) \approx {solution}{_deg_sign(unit)}")
     s.answer(solution, lead=_ROUNDED)
     return problem, solution, s.done()
 
@@ -796,13 +872,14 @@ def _cosines_is_obtuse():
         if a + b > c and a * a + b * b != c * c:
             break
     obtuse = c * c > a * a + b * b
-    problem = f"Is a triangle with sides ${a}$, ${b}$, and ${c}$ obtuse? Answer yes or no."
-    answer = "yes" if obtuse else "no"
+    problem = f"Is a triangle with sides ${a}$, ${b}$, and ${c}$ obtuse?"
+    forms = accept.yes_no(obtuse)
+    answer = forms[0]
     s = Steps()
     s.step("The largest angle is opposite the longest side; by the law of cosines it's obtuse exactly when $c^2 > a^2 + b^2$.",
            f"{c}^2 = {c * c}, \\quad {a}^2 + {b}^2 = {a * a + b * b}")
     s.answer(answer)
-    return problem, answer, s.done()
+    return problem, answer, s.done(), forms[1:]
 
 
 @pc.pc_oblique_triangle_area.variant("heron")
@@ -826,18 +903,22 @@ def _oblique_heron():
 @pc.pc_oblique_triangle_area.variant("angle_from_area")
 def _oblique_angle_from_area():
     """Reverse: the (acute) included angle from the area."""
+    unit = angle_unit()
     a, b = random.randint(3, 20), random.randint(3, 20)
-    C = random.randint(10, 85)
-    area = Fraction(round(0.5 * a * b * math.sin(math.radians(C)) * 100), 100)
-    angle = math.degrees(math.asin(min(1, float(2 * area / (a * b)))))
+    rad_c, _ = pc._triangle_angle(10, 85, unit)
+    area = Fraction(round(0.5 * a * b * math.sin(rad_c) * 100), 100)
+    angle = math.asin(min(1, float(2 * area / (a * b))))
+    if unit != RADIANS:
+        angle = math.degrees(angle)
     problem = (
         f"A triangle has sides ${a}$ and ${b}$ with an acute included angle $C$. Its area is ${num(area)}$. Find $C$ in "
-        f"degrees. {_ROUND}"
+        f"{unit_word(unit)}. {_ROUND}"
     )
     solution = num(angle)
     s = Steps()
     s.formula("The area", rf"{num(area)} = \frac{{1}}{{2}}({a})({b})\sin C")
-    s.step("Solve for $\\sin C$ and take the inverse sine (the angle is acute).", rf"C = \sin^{{-1}}\left(\frac{{2({num(area)})}}{{{a * b}}}\right) \approx {solution}^\circ")
+    s.step(f"Solve for $\\sin C$ and take the inverse sine (the angle is acute; calculator in {pc._calculator_mode(unit)}).",
+           rf"C = \sin^{{-1}}\left(\frac{{2({num(area)})}}{{{a * b}}}\right) \approx {solution}{_deg_sign(unit)}")
     s.answer(solution, lead=_ROUNDED)
     return problem, solution, s.done()
 
@@ -912,47 +993,74 @@ _VALUE_TEX = {"1/2": r"\frac{1}{2}", "-1/2": r"-\frac{1}{2}", "1": "1", "-1": "-
 @pc.pc_solve_trig_equation.variant("sum_of_solutions")
 def _trig_sum_of_solutions():
     """The sum of the solutions in [0, 360)."""
+    unit = angle_unit()
     (func, v), sols = random.choice(list(_SOLUTIONS.items()))
-    problem = f"What is the sum of all solutions of $\\{func} x = {_VALUE_TEX[v]}$ for $x$ in $[0^\\circ, 360^\\circ)$?"
-    solution = f"{sum(sols)}"
+    problem = f"What is the sum of all solutions of $\\{func} x = {_VALUE_TEX[v]}$ for $x$ in ${_turn(unit)}$?"
+    if unit == RADIANS:
+        problem += " Give your answer in radians, rounded to the nearest thousandth."
+    solution = _angle_value(sum(sols), unit)
+    a = lambda d: angle_tex(d, RADIANS) if unit == RADIANS else f"{d}"  # noqa: E731
     s = Steps()
-    s.step("Find the solutions from the reference angle and the quadrants where the sign fits.", f"x = {sols[0]}, {sols[1]}")
-    s.step("Add them.", f"{sols[0]} + {sols[1]} = {sum(sols)}")
-    s.answer(solution)
+    s.step("Find the solutions from the reference angle and the quadrants where the sign fits.", f"x = {a(sols[0])}, {a(sols[1])}")
+    s.step("Add them.", f"{a(sols[0])} + {a(sols[1])} = {a(sum(sols))}")
+    _exact_answer(s, sum(sols), unit, solution)
     return problem, solution, s.done()
 
 
 @pc.pc_solve_trig_equation.variant("smallest_multiple_angle")
 def _trig_smallest_multiple_angle():
     """The smallest positive solution of f(kx) = v."""
+    unit = angle_unit()
     (func, v), sols = random.choice(list(_SOLUTIONS.items()))
     k = random.randint(2, 5)
     smallest = Fraction(sols[0], k)
     problem = (
-        f"What is the smallest positive solution of $\\{func}({k}x) = {_VALUE_TEX[v]}$, in degrees? Round to the nearest "
+        f"What is the smallest positive solution of $\\{func}({k}x) = {_VALUE_TEX[v]}$, in {unit_word(unit)}? Round to the nearest "
         "thousandth if needed."
     )
-    solution = num(smallest)
     s = Steps()
-    s.step(f"Let $u = {k}x$. The smallest positive $u$ with $\\{func} u = {_VALUE_TEX[v]}$ is ${sols[0]}^\\circ$.")
-    s.step(f"Divide by ${k}$.", rf"x = \frac{{{sols[0]}}}{{{k}}} = {solution}")
-    s.answer(solution)
+    if unit == RADIANS:
+        exact = pi_tex(smallest / 180)
+        solution = num(math.radians(smallest))
+        s.step(f"Let $u = {k}x$. The smallest positive $u$ with $\\{func} u = {_VALUE_TEX[v]}$ is ${angle_tex(sols[0], unit)}$.")
+        s.step(f"Divide by ${k}$.", rf"x = \frac{{1}}{{{k}}} \cdot {angle_tex(sols[0], unit)} = {exact}")
+        s.step("Write the angle as a decimal number of radians.", rf"{exact} \approx {solution}")
+        s.answer(solution, lead=_ROUNDED)
+    else:
+        solution = num(smallest)
+        s.step(f"Let $u = {k}x$. The smallest positive $u$ with $\\{func} u = {_VALUE_TEX[v]}$ is ${sols[0]}^\\circ$.")
+        s.step(f"Divide by ${k}$.", rf"x = \frac{{{sols[0]}}}{{{k}}} = {solution}")
+        s.answer(solution)
     return problem, solution, s.done()
 
 
 @pc.pc_polar_to_rectangular.variant("equivalent_with_negative_r")
 def _polar_equivalent_negative():
     """Another name for the same point: (r, theta) = (-r, theta + 180)."""
+    unit = angle_unit()
     r = random.randint(1, 12)
-    t = random.choice(range(0, 360, 5))
-    problem = (
-        f"The point $({r}, {t}^\\circ)$ can also be written as $({-r}, \\theta)$. What is $\\theta$, in degrees between $0$ and "
-        "$360$?"
-    )
-    solution = f"{(t + 180) % 360}"
+    # Radians use multiples of pi/12, which read cleanly as fractions of pi.
+    t = random.choice(range(0, 360, 15 if unit == RADIANS else 5))
+    answer = (t + 180) % 360
     s = Steps()
-    s.step("A negative radius points the opposite way, so turn half a circle.", f"{t} + 180 = {t + 180} \\to {(t + 180) % 360}")
-    s.answer(solution)
+    if unit == RADIANS:
+        a = lambda d: angle_tex(d, RADIANS)  # noqa: E731
+        problem = (
+            f"The point $({r}, {a(t)})$ can also be written as $({-r}, \\theta)$. What is $\\theta$, in radians between $0$ "
+            "and $2\\pi$? Round your answer to the nearest thousandth."
+        )
+        solution = num(math.radians(answer))
+        wrap = "" if t + 180 < 360 else rf" \to {a(answer)}"
+        s.step("A negative radius points the opposite way, so turn half a circle.", rf"{a(t)} + \pi = {a(t + 180)}{wrap}")
+        _exact_answer(s, answer, unit, solution)
+    else:
+        problem = (
+            f"The point $({r}, {t}^\\circ)$ can also be written as $({-r}, \\theta)$. What is $\\theta$, in degrees between $0$ and "
+            "$360$?"
+        )
+        solution = f"{answer}"
+        s.step("A negative radius points the opposite way, so turn half a circle.", f"{t} + 180 = {t + 180} \\to {answer}")
+        s.answer(solution)
     return problem, solution, s.done()
 
 
@@ -1053,15 +1161,22 @@ def _vector_linear_combination():
 @pc.pc_unit_circle_sin.variant("coterminal")
 def _unit_circle_coterminal():
     """sin of a large angle: reduce by full turns first."""
+    unit = angle_unit()
     base = random.choice([0, 30, 45, 60, 90, 120, 135, 150, 180, 210, 225, 240, 270, 300, 315, 330])
     turns = random.choice([1, 2, 3, -1, -2])
     angle = base + 360 * turns
     value = math.sin(math.radians(base))
-    problem = f"Evaluate $\\sin({angle}^\\circ)$. Round your answer to the nearest thousandth if it is irrational."
+    a = lambda d: angle_tex(d, unit)  # noqa: E731
+    arg = rf"\left({a(angle)}\right)" if unit == RADIANS else f"({a(angle)})"
+    problem = f"Evaluate $\\sin{arg}$. Round your answer to the nearest thousandth if it is irrational."
     solution = num(value)
     s = Steps()
-    s.step("Remove full turns of $360^\\circ$.", f"{angle} - ({turns})(360) = {base}")
-    s.step("Evaluate at the coterminal angle.", rf"\sin {base}^\circ \approx {solution}")
+    if unit == RADIANS:
+        s.step("Remove full turns of $2\\pi$.", rf"{a(angle)} - ({turns})(2\pi) = {a(base)}")
+        s.step("Evaluate at the coterminal angle.", rf"\sin\left({a(base)}\right) \approx {solution}")
+    else:
+        s.step("Remove full turns of $360^\\circ$.", f"{angle} - ({turns})(360) = {base}")
+        s.step("Evaluate at the coterminal angle.", rf"\sin {base}^\circ \approx {solution}")
     s.answer(solution)
     return problem, solution, s.done()
 
@@ -1071,9 +1186,24 @@ def _unit_circle_angle_from_value():
     """Reverse: the angle in [0, 2pi) with a given cosine and sign of sine, as k*pi."""
     choices = [(Fraction(1, 6), "\\frac{\\sqrt{3}}{2}"), (Fraction(1, 4), "\\frac{\\sqrt{2}}{2}"), (Fraction(1, 3), "\\frac{1}{2}"),
                (Fraction(2, 3), "-\\frac{1}{2}"), (Fraction(3, 4), "-\\frac{\\sqrt{2}}{2}"), (Fraction(5, 6), "-\\frac{\\sqrt{3}}{2}")]
+    unit = angle_unit(RADIANS)
     k, cos_tex = random.choice(choices)
     lower = random.random() < 0.5
     angle = 2 - k if lower else k
+    if unit != RADIANS:
+        deg, ref = int(angle * 180), int(k * 180)
+        problem = (
+            f"An angle $\\theta$ in $[0^\\circ, 360^\\circ)$ has $\\cos\\theta = {cos_tex}$ and "
+            f"$\\sin\\theta {'<' if lower else '>'} 0$. What is $\\theta$, in degrees?"
+        )
+        solution = f"{deg}"
+        s = Steps()
+        s.step(f"The angle in $[0^\\circ, 180^\\circ]$ with this cosine is ${ref}^\\circ$.")
+        if lower:
+            s.step("Sine is negative, so reflect into the lower half: $360^\\circ - \\theta$.",
+                   rf"360^\circ - {ref}^\circ = {deg}^\circ")
+        s.answer(solution)
+        return problem, solution, s.done()
     problem = (
         f"An angle $\\theta$ in $[0, 2\\pi)$ has $\\cos\\theta = {cos_tex}$ and $\\sin\\theta {'<' if lower else '>'} 0$. Write "
         f"$\\theta = k\\pi$. What is $k$? {_FRACTION_HINT}"

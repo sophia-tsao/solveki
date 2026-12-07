@@ -11,6 +11,7 @@ import math
 import random
 from fractions import Fraction
 
+from . import _accept as accept
 from ._format import frac_from, num
 from ._steps import Steps, paren, tex_frac
 from . import algebra2, lib_algebra_extra_gen, lib_seqstats_gen, sets_gen
@@ -590,44 +591,6 @@ def _matrix_tex(m):
     return r"\begin{bmatrix}" + r" \\ ".join(" & ".join(map(str, row)) for row in m) + r"\end{bmatrix}"
 
 
-@algebra2.alg2_matrix_operation.variant("commutator_entry")
-def _matrix_commutator():
-    """Matrix multiplication isn't commutative: an entry of AB - BA."""
-    A = [[random.randint(-4, 4) for _ in range(2)] for _ in range(2)]
-    B = [[random.randint(-4, 4) for _ in range(2)] for _ in range(2)]
-    mul = lambda P, Q: [[sum(P[i][k] * Q[k][j] for k in range(2)) for j in range(2)] for i in range(2)]  # noqa: E731
-    AB, BA = mul(A, B), mul(B, A)
-    i, j = random.randrange(2), random.randrange(2)
-    problem = (
-        f"Let $A = {_matrix_tex(A)}$ and $B = {_matrix_tex(B)}$. What is the entry in row {i + 1}, column {j + 1} of "
-        "$AB - BA$?"
-    )
-    solution = f"{AB[i][j] - BA[i][j]}"
-    s = Steps()
-    s.step("Compute the entry of each product: row of the first times column of the second.",
-           rf"(AB)_{{{i + 1}{j + 1}}} = {AB[i][j]}, \quad (BA)_{{{i + 1}{j + 1}}} = {BA[i][j]}")
-    s.step("Subtract. (They usually differ: $AB \\neq BA$.)", f"{AB[i][j]} - {paren(BA[i][j])} = {AB[i][j] - BA[i][j]}")
-    s.answer(solution)
-    return problem, solution, s.done()
-
-
-@lib_algebra_extra_gen.int_matrix_22_determinant.variant("singular_parameter")
-def _determinant_singular():
-    """For what k is the matrix singular (determinant 0)?"""
-    while True:
-        a, c, d = _nonzero(-9, 9), _nonzero(-9, 9), _nonzero(-9, 9)
-        if (a * d) % c == 0:
-            break
-    k = a * d // c
-    problem = f"For what value of $k$ is ${_matrix_tex([[a, 'k'], [c, d]])}$ not invertible?"
-    solution = f"{k}"
-    s = Steps()
-    s.step("A matrix has no inverse when its determinant is $0$.", f"{a}({d}) - k({c}) = 0")
-    s.step("Solve for $k$.", f"k = {k}")
-    s.answer(solution)
-    return problem, solution, s.done()
-
-
 # --- Conics and statistics ----------------------------------------------------------------------
 
 @algebra2.alg2_conic_equation.variant("focal_distance")
@@ -893,12 +856,13 @@ def _remainder_is_factor():
     else:
         coeffs = [1] + [random.randint(-6, 6) for _ in range(3)]
     value = _evaluate(coeffs, r)
-    answer = "yes" if value == 0 else "no"
-    problem = f"Is ${_factor(r)}$ a factor of ${_poly(coeffs)}$? Answer yes or no."
+    forms = accept.yes_no(value == 0)
+    answer = forms[0]
+    problem = f"Is ${_factor(r)}$ a factor of ${_poly(coeffs)}$?"
     s = Steps()
     s.step(f"By the factor theorem, check whether $p({r}) = 0$.", f"p({r}) = {value}")
     s.answer(answer)
-    return problem, answer, s.done()
+    return problem, answer, s.done(), forms[1:]
 
 
 @algebra2.alg2_build_polynomial_from_roots.variant("one_coefficient")
@@ -1271,15 +1235,15 @@ def _rational_root_is_candidate():
     candidate = Fraction(random.choice([1, -1]) * p, q)
     ok = abs(c) % p == 0 and a % q == 0
     problem = (
-        f"Could ${frac_from(candidate)}$ be a rational root of ${_poly([a, 0, 5, c])}$ according to the rational root theorem? "
-        "Answer yes or no."
+        f"Could ${frac_from(candidate)}$ be a rational root of ${_poly([a, 0, 5, c])}$ according to the rational root theorem?"
     )
-    answer = "yes" if ok else "no"
+    forms = accept.yes_no(ok)
+    answer = forms[0]
     s = Steps()
     s.step(f"In lowest terms ${frac_from(candidate)}$, the numerator must divide ${abs(c)}$ and the denominator must divide ${a}$.")
     s.step(f"${p}$ {'divides' if abs(c) % p == 0 else 'does not divide'} ${abs(c)}$; ${q}$ {'divides' if a % q == 0 else 'does not divide'} ${a}$.")
     s.answer(answer)
-    return problem, answer, s.done()
+    return problem, answer, s.done(), forms[1:]
 
 
 @algebra2.alg2_solve_system_three.variant("ticket_types")
@@ -1302,52 +1266,6 @@ def _system_three_tickets():
     s = Steps()
     s.step("Let $a, s, c$ be the counts.", rf"a + s + c = {total}, \quad {prices[0]}a + {prices[1]}s + {prices[2]}c = {revenue}, \quad a - c = {extra}")
     s.step("Solving the system gives", f"a = {counts[0]}, s = {counts[1]}, c = {counts[2]}")
-    s.answer(solution)
-    return problem, solution, s.done()
-
-
-@algebra2.alg2_matrix_operation.variant("missing_matrix_entry")
-def _matrix_missing_entry():
-    """A + X = B: an entry of X."""
-    A = [[random.randint(-9, 9) for _ in range(2)] for _ in range(2)]
-    B = [[random.randint(-9, 9) for _ in range(2)] for _ in range(2)]
-    i, j = random.randrange(2), random.randrange(2)
-    problem = (
-        f"If ${_matrix_tex(A)} + X = {_matrix_tex(B)}$, what is the entry of $X$ in row {i + 1}, column {j + 1}?"
-    )
-    solution = f"{B[i][j] - A[i][j]}"
-    s = Steps()
-    s.step("Matrices add entry by entry, so subtract.", f"x_{{{i + 1}{j + 1}}} = {B[i][j]} - {paren(A[i][j])} = {B[i][j] - A[i][j]}")
-    s.answer(solution)
-    return problem, solution, s.done()
-
-
-@lib_algebra_extra_gen.int_matrix_22_determinant.variant("scaled_matrix")
-def _determinant_scaled():
-    """det(kA) = k^2 det(A) for a 2x2 matrix."""
-    d = _nonzero(-12, 12)
-    k = random.randint(2, 5)
-    problem = f"A $2 \\times 2$ matrix $A$ has $\\det A = {d}$. What is $\\det({k}A)$?"
-    solution = f"{k * k * d}"
-    s = Steps()
-    s.step(f"Multiplying a $2 \\times 2$ matrix by ${k}$ multiplies each of its $2$ rows by ${k}$, so the determinant is multiplied by ${k}^2$.",
-           f"{k}^2 \\times {paren(d)} = {k * k * d}")
-    s.answer(solution)
-    return problem, solution, s.done()
-
-
-@lib_algebra_extra_gen.int_matrix_22_determinant.variant("parallelogram_area")
-def _determinant_area():
-    """The area of the parallelogram spanned by two vectors is |det|."""
-    u = (random.randint(-9, 9), random.randint(-9, 9))
-    v = (random.randint(-9, 9), random.randint(-9, 9))
-    if u[0] * v[1] - u[1] * v[0] == 0:
-        v = (v[0] + 1, v[1])
-    area = abs(u[0] * v[1] - u[1] * v[0])
-    problem = f"What is the area of the parallelogram with sides along the vectors $({u[0]}, {u[1]})$ and $({v[0]}, {v[1]})$?"
-    solution = f"{area}"
-    s = Steps()
-    s.step("The area is the absolute value of the determinant of the vectors.", rf"\left|{u[0]}({v[1]}) - ({u[1]})({v[0]})\right| = {area}")
     s.answer(solution)
     return problem, solution, s.done()
 

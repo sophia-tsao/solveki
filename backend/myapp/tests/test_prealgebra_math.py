@@ -781,3 +781,32 @@ class AreaOfTrapezoidTests(TestCase):
             expected = (b1 + b2) * h // 2
             stated = int(self.SOLUTION.search(solution).group("ans"))
             self.assertEqual(stated, expected, f"{problem!r} -> {solution!r}")
+
+
+# ------------------------------ word answers are dropdowns ------------------------------
+
+class WordAnswerDropdownTests(TestCase):
+    """Word answers are served as a fixed dropdown, and the solution is one of its options."""
+
+    CASES = [
+        ("pre_compare_functions", "classic", ("A", "B")),
+        ("pre_system_solution_count", "classic", ("one", "none", "infinite")),
+    ]
+
+    def test_cards_are_dropdowns(self):
+        import random
+        import re
+        from types import SimpleNamespace
+
+        from myapp.views.problems import _make_problem_for_topic
+
+        for name, variant, options in self.CASES:
+            random.seed(0)
+            seen = set()
+            for _ in range(200):
+                card = _make_problem_for_topic(SimpleNamespace(id=1, generator_name=name), variant=variant)
+                self.assertEqual(card["choices"], list(options), card["problem"])
+                self.assertIn(card["solution"], options, card["problem"])
+                self.assertIsNone(re.search(r"\b(Answer|Type) ", card["problem"]), card["problem"])
+                seen.add(card["solution"])
+            self.assertEqual(seen, set(options), f"{name}[{variant}]")

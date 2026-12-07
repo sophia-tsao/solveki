@@ -8,12 +8,14 @@ import math
 import random
 import re
 from fractions import Fraction
+from types import SimpleNamespace
 
 from django.test import SimpleTestCase
 
 from myapp.generators import LOCAL_GENERATORS
 from myapp.generators import calculus_variants  # noqa: F401 - attaches the variants
 from myapp.tests.test_prealgebra_variants_math import INT, frac, table_rows
+from myapp.views.problems import _make_problem_for_topic
 
 SAMPLES = 2000
 TOL = 0.0005 + 1e-9
@@ -51,13 +53,26 @@ class _Base(SimpleTestCase):
         random.seed(0)
         gen = LOCAL_GENERATORS[name or self.name]
         for _ in range(count):
-            problem, solution, _steps = gen(variant=self.variant)
+            problem, solution, *_rest = gen(variant=self.variant)
             yield problem, solution.replace("$", "").strip()
 
     def search(self, pattern, problem):
         m = re.search(pattern, problem)
         self.assertIsNotNone(m, problem)
         return m
+
+    def assert_dropdown(self, options, count=200):
+        """Served cards are a dropdown of exactly `options`, and every option comes up."""
+        random.seed(0)
+        seen = set()
+        topic = SimpleNamespace(id=1, generator_name=self.name)
+        for _ in range(count):
+            card = _make_problem_for_topic(topic, variant=self.variant)
+            self.assertEqual(card["choices"], options, card["problem"])
+            self.assertIn(card["solution"], options, card["problem"])
+            self.assertNotIn("Answer", card["problem"])
+            seen.add(card["solution"])
+        self.assertEqual(seen, set(options))
 
     def close(self, solution, value, problem, tol=TOL):
         self.assertAlmostEqual(float(frac(solution)) if "/" in solution else float(solution), float(value), delta=tol, msg=problem)
@@ -438,6 +453,9 @@ class RiemannOverUnder(_Base):
             est = sum(f(p) * 2 / n for p in pts)
             self.assertEqual(solution, "overestimate" if est > exact else "underestimate", problem)
 
+    def test_dropdown(self):
+        self.assert_dropdown(["overestimate", "underestimate"])
+
 
 class TrapezoidFromTable(_Base):
     name, variant = "calc_trapezoidal_rule", "from_table"
@@ -499,6 +517,9 @@ class MotionSpeedingUp(_Base):
             speed = lambda u: abs(deriv(s, u))  # noqa: E731
             speeding = speed(t + 1e-3) > speed(t - 1e-3)
             self.assertEqual(solution, "yes" if speeding else "no", problem)
+
+    def test_dropdown(self):
+        self.assert_dropdown(["yes", "no"])
 
 
 class RelatedRatesContexts(_Base):

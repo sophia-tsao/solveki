@@ -12,6 +12,7 @@ from django.test import TestCase
 
 from myapp.generators import geometry_hs  # noqa: F401  (registers generators)
 from myapp.generators import LOCAL_GENERATORS
+from myapp.generators._angles import angle_units
 from myapp.generators._variants import classic
 
 SAMPLES = 2000
@@ -587,3 +588,31 @@ class FrustumVolumeTests(TestCase):
                 stated, expected, places=3,
                 msg=f"{problem!r} -> {solution!r}",
             )
+
+
+class RightTriangleSideRadianTests(TestCase):
+    """The classic with its acute angle in radians (see generators/_angles.py)."""
+
+    PROBLEM = re.compile(
+        r"one acute angle measures \$(?P<theta>[\d.]+)\$ radians\. "
+        r"The (?P<given>opposite side|adjacent side|hypotenuse) measures "
+        r"\$(?P<len>\d+)\$\. Find the "
+        r"(?P<target>opposite side|adjacent side|hypotenuse),"
+    )
+
+    def test_side_matches_trig(self):
+        random.seed(0)
+        gen = classic(LOCAL_GENERATORS["geo_right_triangle_side"])
+        ratio = RightTriangleSideTests._ratio
+        for _ in range(SAMPLES):
+            with angle_units("radians") as record:
+                problem, solution = gen()[:2]
+            self.assertEqual(record["used"], "radians")
+            m = self.PROBLEM.search(problem)
+            self.assertIsNotNone(m, f"could not parse: {problem!r}")
+            rad = float(m.group("theta"))
+            self.assertTrue(math.radians(15) <= rad <= math.radians(75), problem)
+            expected = (int(m.group("len")) * ratio(m.group("target"), rad)
+                        / ratio(m.group("given"), rad))
+            stated = float(RightTriangleSideTests.SOLUTION.search(solution).group("ans"))
+            self.assertAlmostEqual(stated, expected, delta=0.0005 + 1e-9, msg=problem)

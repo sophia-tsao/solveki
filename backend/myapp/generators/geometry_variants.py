@@ -11,8 +11,11 @@ import math
 import random
 from fractions import Fraction
 
+from ._angles import DEGREES, RADIANS, angle_tex, angle_unit
+from . import _accept as accept
 from ._format import frac_from, num, pair
 from ._steps import Steps, paren, tex_frac
+from ._variants import CLASSIC
 from . import (geometry, geometry_hs, lib_algebra_extra_gen, lib_angles_gen, lib_geometry_gen,
                lib_solids_gen)
 from .geometry_hs import _PYTHAG_TRIPLES, _pi_times, _signed_factor
@@ -46,6 +49,7 @@ def _proper(max_den=6):
 @geometry_hs.geo_right_triangle_side.variant("angle_from_sides")
 def _right_triangle_angle_from_sides():
     """Reverse: an acute angle from two sides (inverse trig)."""
+    unit = angle_unit(DEGREES)
     sides = {"opposite": None, "adjacent": None, "hypotenuse": None}
     a, b = random.randint(2, 20), random.randint(2, 20)
     sides["opposite"], sides["adjacent"] = a, b
@@ -67,11 +71,14 @@ def _right_triangle_angle_from_sides():
         angle = math.degrees(math.atan2(a, b))
         given = f"the side opposite angle $A$ is ${a}$ and the side adjacent to it is ${b}$"
         frac_tex = rf"\frac{{{a}}}{{{b}}}"
-    problem = f"In a right triangle, {given}. Find the measure of angle $A$ in degrees. {_ROUND}"
+    if unit == RADIANS:
+        angle = math.radians(angle)
+    problem = f"In a right triangle, {given}. Find the measure of angle $A$ in {unit}. {_ROUND}"
     solution = num(angle)
+    deg, mode = ("^\\circ", "") if unit == DEGREES else ("", " (calculator in radian mode)")
     s = Steps()
     s.step(rf"Pick the ratio that uses the two known sides: $\{func}$.", rf"\{func} A = {frac_tex}")
-    s.step(rf"Undo $\{func}$ with its inverse.", rf"A = \{func}^{{-1}}\left({frac_tex}\right) \approx {solution}^\circ")
+    s.step(rf"Undo $\{func}$ with its inverse{mode}.", rf"A = \{func}^{{-1}}\left({frac_tex}\right) \approx {solution}{deg}")
     s.answer(solution, lead=_ROUNDED)
     return problem, solution, s.done()
 
@@ -232,12 +239,27 @@ def _circle_tangent_to_axis():
 @lib_geometry_gen.sector_area.variant("angle_from_area")
 def _sector_angle_from_area():
     """Reverse: the central angle from a sector's area (a multiple of pi)."""
+    unit = angle_unit(DEGREES)
     while True:
         r = random.randint(2, 12)
         theta = random.choice(range(10, 360, 5))
         if (theta * r * r) % 360 == 0:
             break
     k = theta * r * r // 360
+    if unit == RADIANS:
+        exact = Fraction(2 * k, r * r)  # theta = 2A / r^2, as a multiple of pi
+        solution = num(float(exact) * math.pi)
+        problem = (
+            rf"A sector of a circle with radius ${r}$ has an area of ${k}\pi$ square units. What is its "
+            f"central angle, in radians? {_ROUND}"
+        )
+        s = Steps()
+        s.formula("With the angle in radians, the area of a sector", r"A = \frac{1}{2}r^2\theta")
+        s.substitute(rf"{k}\pi = \frac{{1}}{{2}}({r})^2\theta")
+        s.step(rf"Multiply by $2$ and divide by ${r * r}$.",
+               rf"\theta = \frac{{2 \times {k}\pi}}{{{r * r}}} = {angle_tex(theta, RADIANS)} \approx {solution}")
+        s.answer(solution, lead=_ROUNDED)
+        return problem, solution, s.done()
     problem = (
         rf"A sector of a circle with radius ${r}$ has an area of ${k}\pi$ square units. What is its "
         "central angle, in degrees?"
@@ -254,12 +276,26 @@ def _sector_angle_from_area():
 @lib_geometry_gen.arc_length.variant("angle_from_arc")
 def _arc_angle_from_arc():
     """Reverse: the central angle from an arc length (a multiple of pi)."""
+    unit = angle_unit(DEGREES)
     while True:
         r = random.randint(2, 18)
         theta = random.choice(range(10, 360, 5))
         if (theta * 2 * r) % 360 == 0:
             break
     k = theta * 2 * r // 360
+    if unit == RADIANS:
+        solution = num(k * math.pi / r)
+        problem = (
+            rf"An arc of a circle with radius ${r}$ has length ${k}\pi$. What is its central angle, in "
+            f"radians? {_ROUND}"
+        )
+        s = Steps()
+        s.formula("With the angle in radians, the length of an arc", r"s = r\theta")
+        s.substitute(rf"{k}\pi = {r}\theta")
+        s.step(rf"Divide by ${r}$.",
+               rf"\theta = \frac{{{k}\pi}}{{{r}}} = {angle_tex(theta, RADIANS)} \approx {solution}")
+        s.answer(solution, lead=_ROUNDED)
+        return problem, solution, s.done()
     problem = (
         rf"An arc of a circle with radius ${r}$ has length ${k}\pi$. What is its central angle, in "
         "degrees?"
@@ -827,16 +863,19 @@ def _radians_exact_pi():
 @lib_angles_gen.angle_btw_vectors.variant("dot_from_angle")
 def _vectors_dot_from_angle():
     """Reverse: the dot product from the lengths and the angle between them."""
+    unit = angle_unit(DEGREES)
     a, b = random.randint(1, 12), random.randint(1, 12)
     theta = random.choice([0, 30, 45, 60, 90, 120, 135, 150, 180])
     value = a * b * math.cos(math.radians(theta))
+    angle = angle_tex(theta, unit)
     problem = (
         f"Vectors $u$ and $v$ have lengths ${a}$ and ${b}$, and the angle between them is "
-        f"${theta}^\\circ$. What is $u \\cdot v$? {_ROUND}"
+        f"${angle}$. What is $u \\cdot v$? {_ROUND}"
     )
     solution = num(value)
+    cos_arg = angle if unit == DEGREES or theta == 0 else rf"\left({angle}\right)"
     s = Steps()
-    s.formula("The dot product", rf"u \cdot v = |u||v|\cos\theta = {a} \times {b} \times \cos {theta}^\circ")
+    s.formula("The dot product", rf"u \cdot v = |u||v|\cos\theta = {a} \times {b} \times \cos {cos_arg}")
     s.step("Evaluate.", f"u \\cdot v \\approx {solution}")
     s.answer(solution)
     return problem, solution, s.done()
@@ -844,19 +883,23 @@ def _vectors_dot_from_angle():
 
 @lib_angles_gen.complex_to_polar.variant("argument_degrees")
 def _complex_argument_degrees():
-    """The argument in degrees, watching the quadrant."""
+    """The argument in degrees (or radians), watching the quadrant."""
+    unit = angle_unit(DEGREES)
     a, b = _nonzero(-12, 12), _nonzero(-12, 12)
-    theta = math.degrees(math.atan2(b, a))
+    theta = math.atan2(b, a)
+    if unit == DEGREES:
+        theta = math.degrees(theta)
+    bound = "180" if unit == DEGREES else r"\pi"
     problem = (
-        f"What is the argument of ${a} {'+' if b > 0 else '-'} {abs(b)}i$, in degrees between $-180$ "
-        f"and $180$? {_ROUND}"
+        f"What is the argument of ${a} {'+' if b > 0 else '-'} {abs(b)}i$, in {unit} between $-{bound}$ "
+        f"and ${bound}$? {_ROUND}"
     )
     solution = num(theta)
     quadrant = {(True, True): "I", (False, True): "II", (False, False): "III", (True, False): "IV"}[(a > 0, b > 0)]
     s = Steps()
     s.step(f"The point $({a}, {b})$ is in quadrant {quadrant}, so check the angle lands there.")
     s.step("Use the angle of the point $(a, b)$ measured from the positive real axis.",
-           rf"\theta = \operatorname{{atan2}}({b}, {a}) \approx {solution}^\circ")
+           rf"\theta = \operatorname{{atan2}}({b}, {a}) \approx {solution}" + (r"^\circ" if unit == DEGREES else ""))
     s.answer(solution, lead=_ROUNDED)
     return problem, solution, s.done()
 
@@ -896,14 +939,15 @@ def _fraction_terminates():
     for p in (2, 5):
         while rest % p == 0:
             rest //= p
-    answer = "yes" if rest == 1 else "no"
-    problem = f"Does the decimal form of ${n}/{d}$ terminate? Answer yes or no."
+    forms = accept.yes_no(rest == 1)
+    answer = forms[0]
+    problem = f"Does the decimal form of ${n}/{d}$ terminate?"
     s = Steps()
     s.step("Reduce the fraction.", rf"\frac{{{n}}}{{{d}}} = {_tex(fr)}")
     s.step("A reduced fraction's decimal terminates exactly when its denominator has no prime "
            f"factors other than $2$ and $5$. Here the denominator is ${fr.denominator}$.")
     s.answer(answer)
-    return problem, answer, s.done()
+    return problem, answer, s.done(), forms[1:]
 
 
 @lib_angles_gen.celsius_to_fahrenheit.variant("change")
@@ -1044,13 +1088,14 @@ def _pythag_is_right():
     if not right:
         sides[random.randrange(3)] += random.choice([-1, 1])
     a, b, c = sorted(sides)
-    problem = f"Is a triangle with sides ${a}$, ${b}$, and ${c}$ a right triangle? Answer yes or no."
-    answer = "yes" if a * a + b * b == c * c else "no"
+    problem = f"Is a triangle with sides ${a}$, ${b}$, and ${c}$ a right triangle?"
+    forms = accept.yes_no(a * a + b * b == c * c)
+    answer = forms[0]
     s = Steps()
     s.step("By the converse of the Pythagorean theorem, check whether the two shorter sides' squares add "
            "to the longest side's square.", f"{a}^2 + {b}^2 = {a * a + b * b}, \\quad {c}^2 = {c * c}")
     s.answer(answer)
-    return problem, answer, s.done()
+    return problem, answer, s.done(), forms[1:]
 
 
 @lib_solids_gen.pythagorean_theorem.variant("space_diagonal")
@@ -1119,10 +1164,12 @@ def _circle_inside_or_outside(max_center=9, max_radius=12):
     else:
         x, y = h + random.randint(-r - 3, r + 3), k + random.randint(-r - 3, r + 3)
     d2 = (x - h) ** 2 + (y - k) ** 2
-    where = "inside" if d2 < r * r else ("on" if d2 == r * r else "outside")
+    forms = accept.choice("inside" if d2 < r * r else ("on" if d2 == r * r else "outside"),
+                          ["inside", "on", "outside"])
+    where = forms[0]
     problem = (
         f"Is the point $({x}, {y})$ inside, on, or outside the circle "
-        f"${_signed_factor('x', h)}^2 + {_signed_factor('y', k)}^2 = {r * r}$? Answer inside, on, or outside."
+        f"${_signed_factor('x', h)}^2 + {_signed_factor('y', k)}^2 = {r * r}$?"
     )
     s = Steps()
     s.step("Substitute the point into the left side and compare with $r^2$.",
@@ -1130,7 +1177,7 @@ def _circle_inside_or_outside(max_center=9, max_radius=12):
     s.step(f"${d2}$ is {'less than' if where == 'inside' else ('equal to' if where == 'on' else 'greater than')} "
            f"${r * r}$.")
     s.answer(where)
-    return problem, where, s.done()
+    return problem, where, s.done(), forms[1:]
 
 
 @geometry_hs.geo_circle_center_radius_from_equation.variant("constant_for_radius")
@@ -1291,7 +1338,12 @@ def _circumference_semicircle():
 
 @lib_geometry_gen.sector_area.variant("radians")
 def _sector_radians():
-    r"""Sector area with the angle in radians: $A = \frac{1}{2}r^2\theta$."""
+    r"""Sector area with the angle in radians: $A = \frac{1}{2}r^2\theta$.
+
+    A student working in degrees gets the classic (degree) question instead.
+    """
+    if angle_unit(RADIANS) == DEGREES:
+        return lib_geometry_gen.sector_area.variants[CLASSIC][0]()
     r = random.randint(1, 15)
     theta = Fraction(random.randint(1, 60), 10)
     area = Fraction(1, 2) * r * r * theta
@@ -1308,7 +1360,12 @@ def _sector_radians():
 
 @lib_geometry_gen.arc_length.variant("radians")
 def _arc_radians():
-    r"""Arc length with the angle in radians: $s = r\theta$."""
+    r"""Arc length with the angle in radians: $s = r\theta$.
+
+    A student working in degrees gets the classic (degree) question instead.
+    """
+    if angle_unit(RADIANS) == DEGREES:
+        return lib_geometry_gen.arc_length.variants[CLASSIC][0]()
     r = random.randint(1, 30)
     theta = Fraction(random.randint(1, 60), 10)
     problem = (
@@ -1475,17 +1532,18 @@ def _conditional_independent():
     total = sum(c.values())
     p_x = Fraction(c["AX"] + c["BX"], total)
     p_x_a = Fraction(c["AX"], c["AX"] + c["AY"])
-    answer = "yes" if p_x == p_x_a else "no"
+    forms = accept.yes_no(p_x == p_x_a)
+    answer = forms[0]
     problem = (
         f"A two-way frequency table has these counts: A&X: {c['AX']}, A&Y: {c['AY']}, B&X: {c['BX']}, "
-        f"B&Y: {c['BY']}. Are the events A and X independent? Answer yes or no."
+        f"B&Y: {c['BY']}. Are the events A and X independent?"
     )
     s = Steps()
     s.step("A and X are independent when $P(X \\mid A) = P(X)$.",
            rf"P(X \mid A) = \frac{{{c['AX']}}}{{{c['AX'] + c['AY']}}} = {_tex(p_x_a)}, \quad "
            rf"P(X) = \frac{{{c['AX'] + c['BX']}}}{{{total}}} = {_tex(p_x)}")
     s.answer(answer)
-    return problem, answer, s.done()
+    return problem, answer, s.done(), forms[1:]
 
 
 @geometry_hs.geo_conditional_probability_table.variant("joint")
@@ -1837,13 +1895,14 @@ def _polygon_tiles():
     """A regular polygon tiles the plane when its interior angle divides 360."""
     n = random.choice([3, 4, 5, 6, 7, 8, 9, 10, 12])
     angle = Fraction((n - 2) * 180, n)
-    answer = "yes" if (360 / angle).denominator == 1 else "no"
-    problem = f"Can copies of a regular polygon with ${n}$ sides tile a flat surface with no gaps or overlaps? Answer yes or no."
+    forms = accept.yes_no((360 / angle).denominator == 1)
+    answer = forms[0]
+    problem = f"Can copies of a regular polygon with ${n}$ sides tile a flat surface with no gaps or overlaps?"
     s = Steps()
     s.step("Copies fit around a point only if the interior angle divides $360^\\circ$ evenly.",
            rf"\frac{{({n} - 2)180}}{{{n}}} = {num(angle)}, \quad \frac{{360}}{{{num(angle)}}} = {num(360 / angle)}")
     s.answer(answer)
-    return problem, answer, s.done()
+    return problem, answer, s.done(), forms[1:]
 
 
 @lib_algebra_extra_gen.vector_dot.variant("revenue")
@@ -1881,16 +1940,20 @@ def _dot_self():
 
 @lib_angles_gen.angle_btw_vectors.variant("degrees")
 def _vectors_angle_degrees():
-    """The angle between two vectors, in degrees."""
+    """The angle between two plane vectors, in degrees (or radians)."""
+    unit = angle_unit(DEGREES)
     u = (_nonzero(-9, 9), random.randint(-9, 9))
     v = (random.randint(-9, 9), _nonzero(-9, 9))
     cos_t = (u[0] * v[0] + u[1] * v[1]) / (math.hypot(*u) * math.hypot(*v))
-    angle = math.degrees(math.acos(max(-1, min(1, cos_t))))
-    problem = f"Find the angle between the vectors $({u[0]}, {u[1]})$ and $({v[0]}, {v[1]})$ in degrees. {_ROUND}"
+    angle = math.acos(max(-1, min(1, cos_t)))
+    if unit == DEGREES:
+        angle = math.degrees(angle)
+    problem = f"Find the angle between the vectors $({u[0]}, {u[1]})$ and $({v[0]}, {v[1]})$ in {unit}. {_ROUND}"
     solution = num(angle)
     s = Steps()
     s.formula("The angle", rf"\cos\theta = \frac{{u \cdot v}}{{|u||v|}} = \frac{{{u[0] * v[0] + u[1] * v[1]}}}{{{num(math.hypot(*u) * math.hypot(*v))}}}")
-    s.step("Take the inverse cosine.", rf"\theta \approx {solution}^\circ")
+    s.step("Take the inverse cosine." if unit == DEGREES else "Take the inverse cosine, in radian mode.",
+           rf"\theta \approx {solution}" + (r"^\circ" if unit == DEGREES else ""))
     s.answer(solution, lead=_ROUNDED)
     return problem, solution, s.done()
 

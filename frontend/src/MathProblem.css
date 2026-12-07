@@ -120,6 +120,43 @@
 /* A quiet corner link to a video that teaches the current topic. Sits in
    the top-right corner of the card (above the left-grouped meta labels on the
    front face, and over the empty top-right of the incorrect back face). */
+/* The angle-unit dropdown on a problem that can be in degrees or radians. The
+   select matches the app's other dropdowns (.diagnostic-select). */
+.math-problem-angle-unit {
+    align-self: center;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #6b7280;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.math-problem-angle-select {
+    box-sizing: border-box;
+    padding: 10px 14px;
+    font-size: 14px;
+    color: #111827;
+    background: #ffffff;
+    border: 1px solid #dde3ed;
+    border-radius: 8px;
+    outline: none;
+    text-transform: none;
+    letter-spacing: normal;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.math-problem-angle-select:focus {
+    border-color: #2563eb;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+}
+
+.math-problem-angle-select:disabled {
+    opacity: 0.6;
+}
+
 .math-problem-learn-more {
     position: absolute;
     top: 10px;
@@ -155,6 +192,12 @@
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
     color: #111827;
     box-sizing: border-box;
+}
+
+/* The dropdown for a worded answer: the text box's look, plus room for the arrow. */
+.math-problem-select {
+    background: #ffffff;
+    cursor: pointer;
 }
 
 .math-problem-input:focus {

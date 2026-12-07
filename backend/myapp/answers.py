@@ -10,7 +10,8 @@ solution, not only character-for-character equal:
   (rounded the platform's way, see `generators._format.num`).
 - A typed fraction must be in lowest terms: "6/8" is never "3/4", and "4/1"
   isn't "4".
-- A unit after a lone number is optional: "216" is "216 m^2".
+- A unit after a lone number is optional: "216" is "216 m^2" (but "pi" is
+  not a unit, so "81" isn't "81pi").
 
 Everything that isn't a number must match as text, so "2^8" isn't "256" and
 list order matters. Pure functions; `frontend/src/answerMatch.js` mirrors this
@@ -24,8 +25,9 @@ from math import gcd
 
 from .generators._format import num
 
-# A solution that is one number followed by a unit ("216 m^2", "4.5 cm").
-_WITH_UNIT_RE = re.compile(r"^(-?(?:\d+(?:\.\d*)?|\.\d+)(?:/\d+)?)\s*[a-zA-Z]+(?:\^\d)?$")
+# A solution that is one number followed by a unit ("216 m^2", "4.5 cm"). "pi"
+# is a factor, not a unit: "81pi" must not accept a bare "81".
+_WITH_UNIT_RE = re.compile(r"^(-?(?:\d+(?:\.\d*)?|\.\d+)(?:/\d+)?)\s*(?!pi(?:\^\d)?$)[a-zA-Z]+(?:\^\d)?$")
 
 # A number as typed: an integer or decimal (".5" and "2." included), optionally
 # over an integer denominator. Signs stay in the surrounding text, so "-1/2" and

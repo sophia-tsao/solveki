@@ -32,8 +32,38 @@ def _variant_names(generator_name):
     return list(variants) if variants else [None]
 
 
-def _label(name, variant):
-    return name if variant is None else f"{name}[{variant}]"
+def _label(name, variant, unit=None):
+    label = name if variant is None else f"{name}[{variant}]"
+    return label if unit is None else f"{label} in {unit}"
+
+
+# Each check below also runs every question type with its angles requested in
+# each unit (see generators/_angles.py). A type that never serves the
+# requested unit in this many draws doesn't support switching; stop asking.
+_ANGLE_UNIT_RUNS = (None, "degrees", "radians")
+_UNSWITCHABLE_AFTER = 20
+
+
+def _served(topic, variant, unit, samples):
+    """`samples` served cards of `topic`'s `variant` with angles in `unit`.
+
+    For a requested unit, only cards actually served in it are yielded (a
+    card in the other unit would mean the request was ignored, which raises).
+    """
+    misses = 0
+    for drawn in range(1, samples + 1):
+        made = _make_problem_for_topic(topic, variant=variant, angle_unit=unit)
+        if made is None or unit is None:
+            yield made
+            continue
+        if "angle_unit" not in made:
+            misses += 1
+            if misses == drawn == _UNSWITCHABLE_AFTER:
+                return
+            continue
+        if made["angle_unit"] != unit:
+            raise AssertionError(f"asked for {unit}, served {made['angle_unit']}: {made['problem']!r}")
+        yield made
 
 # Third-party generators pick random inputs and can occasionally produce a
 # falsy-but-valid answer (e.g. 0) or hit a random degenerate case. Call each a
@@ -135,7 +165,9 @@ class ServedProblemQualityTests(TestCase):
       - no decimal carrying more than three fractional digits anywhere;
       - no float e-notation (``1e-11``) in the solution;
       - balanced ``$`` delimiters and no raw LaTeX leaking outside math mode in
-        the problem text.
+        the problem text;
+      - a worded answer from a fixed set (yes/no, a classification) is served
+        as a dropdown (``choices``), not typed.
     """
 
     SAMPLES = 30
@@ -146,6 +178,10 @@ class ServedProblemQualityTests(TestCase):
     # float's noise digits (0.30000000000000004) are a leak there.
     FLOAT_NOISE = re.compile(r"\d\.\d{7,}")
     E_NOTATION = re.compile(r"\d[eE][+-]?\d")
+    WORD_ANSWER = re.compile(r"^[A-Za-z][A-Za-z '\-]*$")
+    # Words a typed (usually numeric) answer may also be.
+    TYPED_WORDS = {"dne", "none", "diverges", "inf", "undefined", "no solution", "i",
+                   "all real numbers"}
 
     @classmethod
     def setUpTestData(cls):
@@ -163,13 +199,17 @@ class ServedProblemQualityTests(TestCase):
     def test_every_seeded_topic_serves_typeable_problems(self):
         random.seed(0)
         failures = []
-        for topic, variant in (
-            (t, v) for t in self.topics for v in _variant_names(t.generator_name)
+        for topic, variant, unit in (
+            (t, v, u) for t in self.topics for v in _variant_names(t.generator_name)
+            for u in _ANGLE_UNIT_RUNS
         ):
-            name = _label(topic.generator_name, variant)
-            for _ in range(self.SAMPLES):
+            name = _label(topic.generator_name, variant, unit)
+            served = _served(topic, variant, unit, self.SAMPLES)
+            while True:
                 try:
-                    result = _make_problem_for_topic(topic, variant=variant)
+                    result = next(served)
+                except StopIteration:
+                    break
                 except Exception as exc:  # noqa: BLE001 - a crash 500s the student
                     failures.append(f"{name}: raised {exc!r}")
                     break
@@ -182,6 +222,16 @@ class ServedProblemQualityTests(TestCase):
                     break
                 if any(c in solution for c in "{}[]"):
                     failures.append(f"{name}: bracket notation in solution {solution!r}")
+                    break
+                # A worded answer from a fixed set is a dropdown, not typed (see
+                # `_accept.choice`). Typed words are only the special values a
+                # number answer can also be (DNE, none, diverges, ...).
+                if (self.WORD_ANSWER.match(solution) and not result.get("choices")
+                        and solution.lower() not in self.TYPED_WORDS):
+                    failures.append(f"{name}: word answer {solution!r} should be a dropdown")
+                    break
+                if any(self.LATEX_CMD.search(alt) or "$" in alt for alt in result["alternatives"]):
+                    failures.append(f"{name}: LaTeX in alternatives {result['alternatives']!r}")
                     break
                 if self.E_NOTATION.search(solution):
                     failures.append(f"{name}: e-notation in solution {solution!r}")
@@ -252,13 +302,13 @@ class StepsReachAnswerTests(TestCase):
     def test_final_step_states_the_answer(self):
         random.seed(0)
         failures = []
-        for name, variant in (
-            (n, v) for n in LOCAL_GENERATORS for v in _variant_names(n)
+        for name, variant, unit in (
+            (n, v, u) for n in LOCAL_GENERATORS for v in _variant_names(n)
+            for u in _ANGLE_UNIT_RUNS
         ):
             topic = Topic(id=1, generator_name=name)
-            name = _label(name, variant)
-            for _ in range(self.SAMPLES):
-                made = _make_problem_for_topic(topic, variant=variant)
+            name = _label(name, variant, unit)
+            for made in _served(topic, variant, unit, self.SAMPLES):
                 steps = made["steps"]
                 if not steps:
                     failures.append(f"{name}: no step-by-step explanation")
@@ -292,6 +342,19 @@ class ServedStepsTests(TestCase):
             {"text": "Multiply $2.37$ by $6.82$.", "math": "16.1634"},
             {"text": "Done.", "math": None},
         ])
+
+    def test_other_correct_forms_become_alternatives(self):
+        # A generator's fourth value lists equivalent answers; each is accepted,
+        # rounded like the solution, and also in its truncated form.
+        from myapp.generators._format import num
+        steps = Steps().step("Solve.").step("Done.").done()
+        made = self._serve(lambda: (
+            "Where is $f$ positive?", "(2, inf)", steps, ["x > 2", "(2, infinity)", "(2, inf)"],
+        ))
+        self.assertEqual(made["solution"], "(2, inf)")
+        self.assertEqual(made["alternatives"], ["x > 2", "(2, infinity)"])
+        made = self._serve(lambda: ("$x$?", num(8 / 3), steps, [f"x = {num(8 / 3)}"]))
+        self.assertEqual(made["alternatives"], ["2.666", "x = 2.667", "x = 2.666"])
 
     def test_generator_without_steps_serves_empty_steps(self):
         made = self._serve(lambda: ("$1+1=$", "$2$"))

@@ -11,6 +11,7 @@ import math
 import random
 from fractions import Fraction
 
+from . import _accept as accept
 from ._format import frac_from, num
 from ._steps import Steps, paren, tex_frac
 from . import algebra, algebra1, lib_algebra_extra_gen, lib_fractions_gen, lib_powers_gen
@@ -1121,9 +1122,10 @@ def _discriminant_reaches_height():
     reaches = target <= top
     problem = (
         f"A ball's height in feet is $h(t) = -16t^2 + {v}t + {h0}$. Does the ball ever reach "
-        f"${target}$ feet? Answer yes or no."
+        f"${target}$ feet?"
     )
-    answer = "yes" if reaches else "no"
+    forms = accept.yes_no(reaches)
+    answer = forms[0]
     disc = v * v - 64 * (target - h0)
     s = Steps()
     s.step(f"It reaches ${target}$ feet if $-16t^2 + {v}t + {h0} = {target}$ has a real solution.",
@@ -1132,7 +1134,7 @@ def _discriminant_reaches_height():
     s.step("A negative discriminant means no real solution." if disc < 0
            else "A discriminant of zero or more means there is a real solution.")
     s.answer(answer)
-    return problem, answer, s.done()
+    return problem, answer, s.done(), forms[1:]
 
 
 @algebra1.alg1_axis_of_symmetry.variant("factored_form")

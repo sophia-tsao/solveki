@@ -8,12 +8,13 @@ import math
 import random
 import re
 from fractions import Fraction
+from unittest import mock
 
 from django.test import SimpleTestCase
 
 from myapp.generators import LOCAL_GENERATORS
 from myapp.generators._format import num, track_rounding, truncations
-from myapp.views.problems import _make_problem_for_topic, _truncated_alternatives
+from myapp.views.problems import _make_problem_for_topic, _round_decimals, _truncated_alternatives
 
 
 class _Topic:
@@ -75,18 +76,35 @@ class TruncatedAlternativesTests(SimpleTestCase):
 
 
 class ServedAlternativesTests(SimpleTestCase):
-    """Every generator's alternatives really are its answers, truncated."""
+    """Every generator's alternatives really are its answers: truncated, or forms it declared.
+
+    A generator may list other correct spellings of its answer as a fourth
+    return value (see generators/_accept.py). Each alternative must be the
+    solution or one of those declared forms, possibly with rounded numbers
+    truncated, and never the solution itself.
+    """
 
     SAMPLES = 40
 
     def test_alternatives_differ_from_the_solution_only_by_truncation(self):
         random.seed(0)
         failures = []
-        for name in LOCAL_GENERATORS:
+        for name, generator in LOCAL_GENERATORS.items():
+            declared = []
+
+            def capture(*args, _generator=generator, **kwargs):
+                out = _generator(*args, **kwargs)
+                declared[:] = [str(f).replace("$", "").strip() for f in (out[3] if len(out) > 3 else [])]
+                return out
+
             for _ in range(self.SAMPLES):
-                made = _make_problem_for_topic(_Topic(name))
+                with mock.patch.dict(LOCAL_GENERATORS, {name: capture}):
+                    made = _make_problem_for_topic(_Topic(name))
+                bases = [made["solution"], *(_round_decimals(f) for f in declared)]
                 for alt in made["alternatives"]:
-                    if alt == made["solution"] or not self._is_truncation(made["solution"], alt):
+                    if alt == made["solution"] or not any(
+                        alt == base or self._is_truncation(base, alt) for base in bases
+                    ):
                         failures.append(f"{name}: {alt!r} for {made['solution']!r}")
                         break
         self.assertEqual(failures, [])

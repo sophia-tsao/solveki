@@ -450,20 +450,26 @@ def calc_quotient_rule(min_c=-4, max_c=4):
 
 @register
 @with_variants
-def calc_chain_rule(min_c=-3, max_c=3, max_power=4):
+def calc_chain_rule(min_c=-3, max_c=3, max_power=4, max_answer=100):
     r"""Chain Rule at a Point
 
-    Derivative of $(ax+b)^n$ evaluated at a point, exact numeric.
+    Derivative of $(ax+b)^n$ evaluated at a point, exact numeric. Redraws
+    until the answer is at most `max_answer` in size (so $(3x+2)^4$ at $x = 3$,
+    whose derivative there is 15972, never comes up) and the inner function
+    isn't 0 at the point (which would make the answer a trivial 0).
     """
-    a = random.choice([i for i in range(-3, 4) if i != 0])
-    b = random.randint(-4, 4)
-    n = random.randint(2, max_power)
-    c = random.randint(min_c, max_c)
-    inner = {1: a, 0: b}
-    ans = n * a * (_poly_eval(inner, c) ** (n - 1))
+    while True:
+        a = random.choice([i for i in range(-3, 4) if i != 0])
+        b = random.randint(-4, 4)
+        n = random.randint(2, max_power)
+        c = random.randint(min_c, max_c)
+        inner = {1: a, 0: b}
+        ans = n * a * (_poly_eval(inner, c) ** (n - 1))
+        if _poly_eval(inner, c) != 0 and abs(ans) <= max_answer:
+            break
     problem = (
         f"Find the derivative of $f(x) = ({_poly_str(inner)})^{{{n}}}$ "
-        f"at $x = {c}$"
+        f"at $x = {c}$."
     )
     solution = f"${ans}$"
 

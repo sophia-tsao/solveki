@@ -6,7 +6,9 @@ const log = createLogger('answer');
 // The answer box. It never sees the solution: `onSubmit(answer)` asks the
 // backend to grade the answer and resolves to true (correct), false
 // (incorrect), or null (no verdict, e.g. the request failed). The box only
-// shows the feedback. `resetKey` changes whenever a new problem loads.
+// shows the feedback. `resetKey` changes whenever a new problem loads. When
+// the card's answer is a word from a fixed set, `choices` lists the options and
+// the box is a dropdown instead of a text field.
 function MathProblemResponse(props) {
     const [response, setResponse] = useState("");
     const [boxColor, setBoxColor] = useState('black');
@@ -57,13 +59,29 @@ function MathProblemResponse(props) {
     }
     return (
         <div style={{width: '100%', display: 'flex', gap: '8px'}}>
-            <input
-                ref={inputRef}
-                className={`math-problem-input${boxColor === 'red' ? ' incorrect' : ''}`}
-                value={response}
-                onChange={updateResponse}
-                onKeyPress={inputKeyPress}
-            />
+            {props.choices?.length ? (
+                <select
+                    ref={inputRef}
+                    className={`math-problem-input math-problem-select${boxColor === 'red' ? ' incorrect' : ''}`}
+                    value={response}
+                    onChange={updateResponse}
+                    onKeyDown={inputKeyPress}
+                    aria-label="Your answer"
+                >
+                    <option value="" disabled>Choose an answer</option>
+                    {props.choices.map((choice) => (
+                        <option key={choice} value={choice}>{choice}</option>
+                    ))}
+                </select>
+            ) : (
+                <input
+                    ref={inputRef}
+                    className={`math-problem-input${boxColor === 'red' ? ' incorrect' : ''}`}
+                    value={response}
+                    onChange={updateResponse}
+                    onKeyPress={inputKeyPress}
+                />
+            )}
             <button
                 className={`math-problem-submit${showIncorrect ? ' math-problem-submit-incorrect' : ''}`}
                 onClick={submitResponse}

@@ -12,6 +12,7 @@ from fractions import Fraction
 from django.test import SimpleTestCase
 
 from myapp.generators import LOCAL_GENERATORS
+from myapp.generators._angles import angle_units
 from myapp.generators import ap_precalc_variants  # noqa: F401 - attaches the variants
 from myapp.tests.test_prealgebra_variants_math import INT, frac, table_rows
 
@@ -28,7 +29,7 @@ class _Base(SimpleTestCase):
         random.seed(0)
         gen = LOCAL_GENERATORS[self.name]
         for _ in range(SAMPLES):
-            problem, solution, _steps = gen(variant=self.variant)
+            problem, solution, _steps = gen(variant=self.variant)[:3]
             yield problem, solution.replace("$", "").strip()
 
     def search(self, pattern, problem):
@@ -483,87 +484,100 @@ class VectorValuedTime(_Base):
             self.assertEqual(int(a) * int(solution) + int(b) * (1 if sign == "+" else -1), int(target), problem)
 
 
-def matrices(problem):
-    out = []
-    for body in re.findall(r"\\begin\{bmatrix\}(.*?)\\end\{bmatrix\}", problem):
-        out.append([[v.strip() for v in row.split("&")] for row in body.split(r"\\")])
-    return out
+# ------------- in radians (see generators/_angles.py) -------------
+
+class _RadianBase(_Base):
+    def samples(self):
+        random.seed(0)
+        gen = LOCAL_GENERATORS[self.name]
+        for _ in range(500):
+            with angle_units("radians") as record:
+                problem, solution, _steps = gen(variant=self.variant)[:3]
+            self.assertEqual(record["used"], "radians", problem)
+            self.assertNotIn(r"\circ", problem)
+            yield problem, solution.replace("$", "").strip()
 
 
-class InverseSingular(_Base):
-    name, variant = "pc_inverse_matrix_entry", "singular_parameter"
-
-    def test(self):
-        for problem, solution in self.samples():
-            (a, b), (c, k) = matrices(problem)[0]
-            self.assertEqual(k, "k")
-            self.assertEqual(int(a) * int(solution) - int(b) * int(c), 0, problem)
-
-
-class InverseDeterminant(_Base):
-    name, variant = "pc_inverse_matrix_entry", "inverse_determinant"
-
-    def test(self):
-        for problem, solution in self.samples():
-            (a, b), (c, d) = [[int(v) for v in row] for row in matrices(problem)[0]]
-            det = a * d - b * c
-            inv = [[Fraction(d, det), Fraction(-b, det)], [Fraction(-c, det), Fraction(a, det)]]
-            self.assertEqual(frac(solution), inv[0][0] * inv[1][1] - inv[0][1] * inv[1][0], problem)
+def _pi_multiple(tex):
+    r"""``\pi``, ``4\pi``, ``\frac{2\pi}{3}`` -> the multiple of pi, as a Fraction."""
+    m = re.fullmatch(r"\\frac\{(\d*)\\pi\}\{(\d+)\}", tex)
+    if m:
+        return Fraction(int(m.group(1) or 1), int(m.group(2)))
+    m = re.fullmatch(r"(\d*)\\pi", tex)
+    assert m, tex
+    return Fraction(int(m.group(1) or 1))
 
 
-class MatrixPreimage(_Base):
-    name, variant = "pc_matrix_transform_point", "preimage"
+class SinusoidDilationFactorRadians(_RadianBase):
+    name, variant = "pc_sinusoid_transformations", "dilation_factor"
 
     def test(self):
         for problem, solution in self.samples():
-            (a, b), (c, d) = [[int(v) for v in row] for row in matrices(problem)[0]]
-            ix, iy = map(int, self.search(r"sends a point to \$\(" + INT + ", " + INT + r"\)\$", problem).groups())
-            x, y = map(int, re.fullmatch(r"\((-?\d+), (-?\d+)\)", solution).groups())
-            self.assertEqual((a * x + b * y, c * x + d * y), (ix, iy), problem)
+            old, new = self.search(r"period \$(.+?)\$\) is dilated horizontally so its period becomes \$(.+?)\$",
+                                   problem).groups()
+            self.assertEqual(frac(solution) * _pi_multiple(old), _pi_multiple(new), problem)
 
 
-class MatrixEntryFromMapping(_Base):
-    name, variant = "pc_matrix_transform_point", "entry_from_mapping"
-
-    def test(self):
-        for problem, solution in self.samples():
-            (k, b), (c, d) = matrices(problem)[0]
-            (x, y), (ix, iy) = [tuple(map(int, p)) for p in re.findall(r"\((-?\d+), (-?\d+)\)", problem)]
-            self.assertEqual(k, "k")
-            self.assertEqual(int(solution) * x + int(b) * y, ix, problem)
-
-
-class MatrixOrderMatters(_Base):
-    name, variant = "pc_matrix_composition", "order_matters"
+class TangentCountAsymptotesRadians(_RadianBase):
+    name, variant = "pc_tangent_features", "count_asymptotes"
 
     def test(self):
         for problem, solution in self.samples():
-            A, B = ([[int(v) for v in row] for row in m] for m in matrices(problem))
-            v = tuple(map(int, self.search(r"\$v = \(" + INT + ", " + INT + r"\)\$", problem).groups()))
-            mm = lambda P, Q: [[sum(P[i][k] * Q[k][j] for k in range(2)) for j in range(2)] for i in range(2)]  # noqa: E731
-            AB, BA = mm(A, B), mm(B, A)
-            self.assertEqual(int(solution), (AB[0][0] - BA[0][0]) * v[0] + (AB[0][1] - BA[0][1]) * v[1], problem)
+            self.assertIn(r"0 \leq x < 2\pi", problem)
+            b = int(self.search(r"\\tan\((\d*)x\)", problem)[1] or 1)
+            count = sum(1 for k in range(-10, 40) if 0 <= (math.pi / 2 + math.pi * k) / b < 2 * math.pi)
+            self.assertEqual(int(solution), count, problem)
 
 
-class MarkovSteadyState(_Base):
-    name, variant = "pc_markov_transition", "steady_state"
-
-    def test(self):
-        for problem, solution in self.samples():
-            p, q, total = map(int, self.search(r"\$(\d+)\\%\$ of customers at Store A switch to Store B, and \$(\d+)\\%\$.*With \$(\d+)\$",
-                                               problem).groups())
-            a, b = float(total), 0.0
-            for _ in range(5000):
-                a, b = a * (1 - p / 100) + b * q / 100, a * p / 100 + b * (1 - q / 100)
-            self.assertAlmostEqual(int(solution), a, delta=1e-6)
-
-
-class MarkovPreviousWeek(_Base):
-    name, variant = "pc_markov_transition", "previous_week"
+class TrigInequalityLengthRadians(_RadianBase):
+    name, variant = "pc_trig_inequality", "solution_length"
+    VALUES = TrigInequalityLength.VALUES
 
     def test(self):
         for problem, solution in self.samples():
-            sa, sb, total, a1 = map(int, self.search(r"\$(\d+)\\%\$ of customers at Store A stay.*\$(\d+)\\%\$ at B stay.*There are \$(\d+)\$ "
-                                                     r"customers in all, and this week Store A has \$(\d+)\$", problem).groups())
-            a0 = int(solution)
-            self.assertEqual(Fraction(sa, 100) * a0 + Fraction(100 - sb, 100) * (total - a0), a1, problem)
+            func, op, v = self.search(r"\$\\(sin|cos) x (>|<) (.+?)\$", problem).groups()
+            f = math.sin if func == "sin" else math.cos
+            target = self.VALUES[v]
+            steps = 36000
+            count = sum(1 for i in range(steps) if (f(2 * math.pi * i / steps) > target) == (op == ">"))
+            self.assertAlmostEqual(float(solution), 2 * math.pi * count / steps, delta=0.001)
+
+
+class PolarMaxAngleRadians(_RadianBase):
+    name, variant = "pc_polar_graph_features", "max_angle"
+
+    def test(self):
+        for problem, solution in self.samples():
+            a, sign, b, func = self.search(r"\$r = (\d+) ([+-]) (\d+)\\(sin|cos)\\theta\$", problem).groups()
+            f = math.sin if func == "sin" else math.cos
+            r = lambda t: int(a) + (1 if sign == "+" else -1) * int(b) * f(math.radians(t))  # noqa: E731
+            best = max(range(1, 361), key=lambda t: (round(r(t), 9), -t))
+            self.close(solution, math.radians(best), problem)
+
+
+# ------------------------------ word answers are dropdowns ------------------------------
+
+class WordAnswerDropdownTests(SimpleTestCase):
+    """Word answers are served as a fixed dropdown, and the solution is one of its options."""
+
+    CASES = [
+        ("pc_change_in_tandem", "from_rates", ("concave up", "concave down")),
+    ]
+
+    def test_cards_are_dropdowns(self):
+        import random
+        import re
+        from types import SimpleNamespace
+
+        from myapp.views.problems import _make_problem_for_topic
+
+        for name, variant, options in self.CASES:
+            random.seed(0)
+            seen = set()
+            for _ in range(200):
+                card = _make_problem_for_topic(SimpleNamespace(id=1, generator_name=name), variant=variant)
+                self.assertEqual(card["choices"], list(options), card["problem"])
+                self.assertIn(card["solution"], options, card["problem"])
+                self.assertIsNone(re.search(r"\b(Answer|Type) ", card["problem"]), card["problem"])
+                seen.add(card["solution"])
+            self.assertEqual(seen, set(options), f"{name}[{variant}]")

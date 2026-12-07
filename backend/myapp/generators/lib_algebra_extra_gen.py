@@ -494,32 +494,6 @@ def multiply_complex_numbers(max_part=9):
 
 @register
 @with_variants
-def int_matrix_22_determinant(max_entry=9):
-    r"""Determinant of a 2x2 Matrix
-
-    | Ex. Problem | Ex. Solution |
-    | --- | --- |
-    | Find $\det\begin{bmatrix} 3 & 1 \\ 4 & 2 \end{bmatrix}$. | 2 |
-
-    Overrides the stock ``int_matrix_22_determinant`` (entries up to 100).
-    Review: integer entries from ``-max_entry`` to ``max_entry``.
-    """
-    a, b, c, d = (random.randint(-max_entry, max_entry) for _ in range(4))
-    det = a * d - b * c
-    problem = rf"Find $\det\begin{{bmatrix}} {a} & {b} \\ {c} & {d} \end{{bmatrix}}$."
-    solution = str(det)
-
-    s = Steps()
-    s.formula(r"The determinant of a $2 \times 2$ matrix",
-              r"\det\begin{bmatrix} a & b \\ c & d \end{bmatrix} = ad - bc")
-    s.substitute(f"({a})({d}) - ({b})({c})")
-    s.step("Multiply, then subtract.", f"{a * d} - {paren(b * c)} = {det}")
-    s.answer(solution)
-    return problem, solution, s.done()
-
-
-@register
-@with_variants
 def vector_dot(max_entry=9):
     r"""Dot Product of Two Vectors
 

@@ -149,6 +149,8 @@ def diagnostic_start(request):
                 "problem": made["problem"],
                 "solution": made["solution"],
                 "alternatives": made["alternatives"],
+                # Dropdown options for a worded answer from a fixed set.
+                **({"choices": made["choices"]} if made.get("choices") else {}),
             })
     return JsonResponse({"problems": problems})
 

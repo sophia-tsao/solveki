@@ -261,6 +261,10 @@ class Settings(models.Model):
     # db_default keeps the column insertable by code that predates this field
     # (a schema migrated ahead of the deploy broke sign-up without it).
     email_lookup = models.CharField(max_length=64, blank=True, default="", db_default="", db_index=True, editable=False)
+    # The angle unit ("degrees"/"radians") the student last picked on a card
+    # whose problem can be in either; "" until they pick one, which serves each
+    # problem in its generator's own unit. See generators/_angles.py.
+    angle_unit = models.CharField(max_length=10, blank=True, default="", db_default="")
 
     @classmethod
     def load(cls, user):

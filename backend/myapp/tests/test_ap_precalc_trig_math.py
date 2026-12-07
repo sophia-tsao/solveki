@@ -13,6 +13,7 @@ from django.test import SimpleTestCase
 
 from myapp.generators import ap_precalc_trig  # noqa: F401  (registers generators)
 from myapp.generators import LOCAL_GENERATORS
+from myapp.generators._angles import angle_units
 from myapp.generators._variants import classic
 
 SAMPLES = 2000
@@ -326,3 +327,179 @@ class PolarRateOfChangeTests(_Base):
                 else:
                     self.assertEqual(solution, "decreasing", problem)
                     self.assertTrue(all(dd < 0 for dd in diffs), problem)
+
+
+# ------------- the other angle unit (see generators/_angles.py) -------------
+
+def _unit_samples(name, unit, variant="classic", n=500):
+    """Problems `name` serves in `unit`, skipping asks that don't depend on it."""
+    random.seed(0)
+    gen = LOCAL_GENERATORS[name]
+    for _ in range(n):
+        with angle_units(unit) as record:
+            problem, solution = gen(variant=variant)[:2]
+        if record["used"]:
+            assert record["used"] == unit, problem
+            yield problem, solution
+
+
+def _signed_angle(s):
+    """A possibly negative multiple of pi (``-\\frac{\\pi}{3}``) in radians."""
+    s = s.strip()
+    return -_angle_value(s[1:]) if s.startswith("-") else _angle_value(s)
+
+
+def _degrees(s):
+    """``-30^\\circ`` -> radians."""
+    return math.radians(int(re.fullmatch(r"(-?\d+)\^\\circ", s.strip()).group(1)))
+
+
+class SinusoidTransformationDegreeTests(_Base):
+    name = "pc_sinusoid_transformations"
+
+    def test_period_and_value_in_degrees(self):
+        seen = 0
+        for problem, solution in _unit_samples(self.name, "degrees"):
+            seen += 1
+            self.assertNotIn(r"\pi", problem)
+            fn = math.sin if "f(x) = \\sin x" in problem else math.cos
+            a = int(re.search(r"vertical dilation by a factor of \$(\d+)\$", problem).group(1))
+            if "reflection over" in problem:
+                a = -a
+            b = int(re.search(r"horizontal dilation by a factor of \$\\frac\{1\}\{(\d+)\}\$",
+                              problem).group(1))
+            h = 0.0
+            if m := re.search(r"horizontal translation of \$(.+?)\$ (right|left)", problem):
+                h = _degrees(m.group(1)) * (1 if m.group(2) == "right" else -1)
+            m = re.search(r"vertical translation of \$(\d+)\$ units (up|down)", problem)
+            d = int(m.group(1)) * (1 if m.group(2) == "up" else -1)
+            if "period of $g$, in degrees" in problem:
+                self.assertRounded(solution, 360 / b, problem)
+            else:
+                x = _degrees(re.search(r"Evaluate \$g\\left\((.+?)\\right\)\$", problem).group(1))
+                self.assertRounded(solution, a * fn(b * (x - h)) + d, problem)
+        self.assertGreater(seen, 50)
+
+
+class TangentFeaturesRadianTests(_Base):
+    name = "pc_tangent_features"
+    EQ = re.compile(r"y = (?P<a>-?\d*)\\tan\\left\((?P<inside>.+?)\\right\)(?P<d> [+-] \d+)?\$")
+    INSIDE = re.compile(r"(?:(?P<b>\d+)\()?(?:(?P<b0>\d+)?x)(?: (?P<op>[+-]) (?P<c>.+?))?\)?")
+
+    def test_tangent_features_in_radians(self):
+        seen = 0
+        for problem, solution in _unit_samples(self.name, "radians"):
+            seen += 1
+            self.assertNotIn(r"\circ", problem)
+            if m := re.search(r"y = (-?\d*)\\tan\((\d+)x\)", problem):
+                self.assertRounded(solution, math.pi / int(m.group(2)), problem)
+                continue
+            m = self.EQ.search(problem)
+            self.assertIsNotNone(m, problem)
+            a = _coeff(m.group("a"))
+            d = int(m.group("d").replace(" ", "")) if m.group("d") else 0
+            im = self.INSIDE.fullmatch(m.group("inside"))
+            self.assertIsNotNone(im, problem)
+            b = int(im.group("b") or im.group("b0") or 1)
+            c = 0.0
+            if im.group("c"):
+                c = _angle_value(im.group("c")) * (1 if im.group("op") == "-" else -1)
+            if "period in radians" in problem:
+                self.assertRounded(solution, math.pi / b, problem)
+            elif "smallest positive" in problem:
+                # Asymptotes where b(x - c) = pi/2 + k pi.
+                first = min(x for x in (c + (math.pi / 2 + k * math.pi) / b for k in range(-50, 50))
+                            if x > 1e-9)
+                self.assertRounded(solution, first, problem)
+            else:
+                x = _signed_angle(re.search(r"when \$x = (.+?)\$", problem).group(1))
+                self.assertRounded(solution, a * math.tan(b * (x - c)) + d, problem)
+        self.assertGreater(seen, 100)
+
+
+class TrigInequalityRadianTests(_Base):
+    name = "pc_trig_inequality"
+    PROB = re.compile(r"Solve \$\\(?P<fn>sin|cos|tan) x (?P<rel>>|<|\\geq|\\leq) (?P<c>.+?)\$ "
+                      r"for \$(?P<lo>\S+) (?P<lr><|\\leq) x (?P<hr><|\\leq) (?P<hi>\S+)\$")
+    SOL = re.compile(r"(-?[\d.]+) (<=?) x (<=?) (-?[\d.]+)")
+
+    def test_interval_in_radians(self):
+        for problem, solution in _unit_samples(self.name, "radians"):
+            m = self.PROB.search(problem)
+            self.assertIsNotNone(m, problem)
+            fn = getattr(math, m.group("fn"))
+            c = _surd_value(m.group("c"))
+            lo, hi = _signed_angle(m.group("lo")), _signed_angle(m.group("hi"))
+            sm = self.SOL.fullmatch(solution)
+            self.assertIsNotNone(sm, solution)
+            a, b = float(sm.group(1)), float(sm.group(4))
+            self.assertGreaterEqual(a, lo - 0.0005, problem)
+            self.assertLessEqual(b, hi + 0.0005, problem)
+            # Away from the (rounded) endpoints, x solves it exactly when a < x < b.
+            for k in range(1, 400):
+                x = lo + (hi - lo) * k / 400
+                if abs(x - a) < 0.002 or abs(x - b) < 0.002:
+                    continue
+                solves = {">": fn(x) > c, "<": fn(x) < c,
+                          r"\geq": fn(x) >= c - 1e-9, r"\leq": fn(x) <= c + 1e-9}[m.group("rel")]
+                self.assertEqual(solves, a < x < b, f"{problem!r} -> {solution!r} at x={x}")
+
+
+class ReciprocalTrigDegreeTests(_Base):
+    name = "pc_reciprocal_trig_values"
+
+    def test_values_in_degrees(self):
+        for problem, solution in _unit_samples(self.name, "degrees"):
+            m = re.search(r"Evaluate \$\\(sec|csc|cot)\\left\((.+?)\\right\)\$", problem)
+            fn, theta = m.group(1), _degrees(m.group(2))
+            top, bottom = {"sec": (1, math.cos(theta)), "csc": (1, math.sin(theta)),
+                           "cot": (math.cos(theta), math.sin(theta))}[fn]
+            if abs(bottom) < 1e-9:
+                self.assertEqual(solution, "undefined", problem)
+            else:
+                self.assertRounded(solution, top / bottom, problem)
+
+
+class PolarGraphValueDegreeTests(_Base):
+    name = "pc_polar_graph_features"
+
+    def test_value_in_degrees(self):
+        seen = 0
+        for problem, solution in _unit_samples(self.name, "degrees"):
+            seen += 1
+            r, _ = _polar_function(problem)
+            theta = _degrees(re.search(r"\\theta = (.+?)\$", problem).group(1))
+            self.assertRounded(solution, r(theta), problem)
+        self.assertGreater(seen, 50)
+
+
+# ------------------------------ word answers are dropdowns ------------------------------
+
+class WordAnswerDropdownTests(SimpleTestCase):
+    """Word answers are served as a fixed dropdown, and the solution is one of its options."""
+
+    CASES = [
+        ("pc_tangent_features", "classic", ("increasing", "decreasing")),
+        ("pc_polar_rate_of_change", "classic", ("increasing", "decreasing")),
+    ]
+
+    def test_cards_are_dropdowns(self):
+        import random
+        import re
+        from types import SimpleNamespace
+
+        from myapp.views.problems import _make_problem_for_topic
+
+        for name, variant, options in self.CASES:
+            random.seed(0)
+            seen = set()
+            for _ in range(200):
+                card = _make_problem_for_topic(SimpleNamespace(id=1, generator_name=name), variant=variant)
+                if "increasing or decreasing" not in card["problem"]:
+                    self.assertNotIn("choices", card, card["problem"])   # the numeric cards stay typed
+                    continue
+                self.assertEqual(card["choices"], list(options), card["problem"])
+                self.assertIn(card["solution"], options, card["problem"])
+                self.assertIsNone(re.search(r"\b(Answer|Type) ", card["problem"]), card["problem"])
+                seen.add(card["solution"])
+            self.assertEqual(seen, set(options), f"{name}[{variant}]")

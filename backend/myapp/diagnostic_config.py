@@ -294,7 +294,8 @@ COURSE_UNITS = {
         {"key": "alg2-u1", "name": "Complex Numbers & Systems", "topics": [
             "Add and Subtract Complex Numbers", "Multiplication of 2 complex numbers",
             "Complex Number Division", "Modulus of a Complex Number",
-            "System of Three Equations"]},
+            "System of Three Equations",
+            "Solve a 2x2 Linear System"]},
         {"key": "alg2-u2", "name": "Polynomial Functions", "topics": [
             "Evaluate a Polynomial", "Polynomial Division by a Linear Factor",
             "Remainder Theorem", "Rational Root Theorem",
@@ -391,40 +392,59 @@ COURSE_UNITS = {
             "Finite Geometric Series Sum", "Sigma-Notation Arithmetic Sum",
             "Recursive Sequence Nth Term", "Limit of a Rational Sequence",
             "Binomial Theorem Term"]},
-        {"key": "precalc-u10", "name": "Matrices & Linear Transformations", "topics": [
-            "Entry of an Inverse Matrix", "Apply a Matrix Transformation to a Point",
-            "Composition and Inverse of Matrix Transformations",
-            "Two-State Markov Transition"]},
     ],
     "AP Calculus": [
         {"key": "calc-u1", "name": "Limits & Continuity", "topics": [
             "Limit of a Rational Function", "Limit Using the Conjugate",
-            "L'Hopital's Rule"]},
+            "L'Hopital's Rule", "Limit from a Table",
+            "One-Sided Limits of a Piecewise Function", "Limit of a Complex Fraction",
+            "Squeeze Theorem and Special Trig Limits", "Classify a Discontinuity",
+            "Continuity at a Point and on an Interval", "Make a Function Continuous",
+            "Infinite Limits and Vertical Asymptotes",
+            "Limits at Infinity and Horizontal Asymptotes",
+            "Intermediate Value Theorem"]},
         {"key": "calc-u2", "name": "Differentiation", "topics": [
             "Derivative Using the Limit Definition", "Power Rule Differentiation",
             "Derivative of a Polynomial", "Trigonometric Differentiation",
             "Derivative of Exponential, Log, or Trig Function",
             "Product Rule at a Point", "Quotient Rule at a Point",
             "Chain Rule at a Point", "Higher-Order Derivative at a Point",
-            "Implicit Differentiation"]},
+            "Implicit Differentiation", "Average and Instantaneous Rate of Change",
+            "Estimate a Derivative from a Table", "Differentiability and Continuity",
+            "Power Rule with Negative and Fractional Exponents",
+            "Normal Line to a Curve", "Make a Piecewise Function Differentiable",
+            "Derivative of an Inverse Function",
+            "Derivatives of Inverse Trigonometric Functions"]},
         {"key": "calc-u3", "name": "Applications of Derivatives", "topics": [
             "Tangent Line to a Polynomial", "Critical Points and Extrema",
-            "Inflection Point of a Cubic", "Concavity Interval",
-            "Mean Value Theorem", "Particle Motion", "Related Rates"]},
+            "Inflection Point of a Cubic", "Concavity Interval", "Mean Value Theorem",
+            "Particle Motion", "Related Rates", "Derivatives in Context",
+            "Local Linear Approximation", "Increasing and Decreasing Intervals",
+            "First Derivative Test", "Second Derivative Test",
+            "Absolute Extrema on a Closed Interval", "Optimization",
+            "Behavior of Implicit Curves"]},
         {"key": "calc-u4", "name": "Integration", "topics": [
             "Power Rule Integration", "Indefinite Integral of a Polynomial",
             "Definite Integral of a Polynomial",
             "Definite Integral of Quadratic Equation",
             "Definite Integral by u-Substitution", "Integration by Parts",
-            "Riemann Sum", "Trapezoidal Rule"]},
+            "Riemann Sum", "Trapezoidal Rule",
+            "Derivative of an Accumulation Function (FTC)",
+            "Integration by Partial Fractions", "Improper Integrals"]},
+        {"key": "calc-u8", "name": "Differential Equations", "topics": [
+            "Separable Differential Equation", "Slope Fields", "Euler's Method",
+            "Logistic Growth"]},
         {"key": "calc-u5", "name": "Applications of Integration", "topics": [
             "Area Between Curves", "Average Value of a Function",
-            "Volume of a Solid of Revolution", "Separable Differential Equation"]},
+            "Volume of a Solid of Revolution", "Volume by the Washer Method",
+            "Arc Length of a Curve"]},
+        {"key": "calc-u9", "name": "Parametric, Polar & Vector Functions", "topics": [
+            "Derivatives of Parametric Equations", "Parametric and Vector Motion",
+            "Polar Area and Slope"]},
         {"key": "calc-u6", "name": "Series", "topics": [
-            "Taylor/Maclaurin Coefficient"]},
-        {"key": "calc-u7", "name": "Matrices", "topics": [
-            "Determinant to 2x2 Matrix", "Matrix Operation (2x2)",
-            "Solve a 2x2 Linear System"]},
+            "Taylor/Maclaurin Coefficient", "Infinite Geometric Series",
+            "Series Convergence Tests", "Radius and Interval of Convergence",
+            "Series Error Bounds"]},
     ],
 }
 

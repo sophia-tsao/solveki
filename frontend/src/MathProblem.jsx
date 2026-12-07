@@ -133,6 +133,34 @@ function ReportIssueForm({ onSubmit, onCancel }) {
   );
 }
 
+// The units a card whose problem can be in either can switch between. Values
+// match the backend's (generators/_angles.py).
+const ANGLE_UNITS = [
+  { value: 'degrees', label: 'Degrees' },
+  { value: 'radians', label: 'Radians' },
+];
+
+// The card's angle-unit dropdown, shown only on problems that can be in
+// degrees or radians. Picking a unit asks the backend for the same kind of
+// problem in that unit (`onChange`), and later cards follow the choice.
+function AngleUnitSelect({ unit, onChange, disabled }) {
+  return (
+    <label className="math-problem-angle-unit">
+      Angle unit
+      <select
+        className="math-problem-angle-select"
+        value={unit}
+        onChange={(e) => onChange(e.target.value)}
+        disabled={disabled}
+      >
+        {ANGLE_UNITS.map((u) => (
+          <option key={u.value} value={u.value}>{u.label}</option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 const CONFETTI_COLORS = ['#2563eb', '#16a34a', '#f59e0b', '#ec4899', '#8b5cf6'];
 
 function Confetti() {
@@ -179,6 +207,10 @@ function MathProblem({ assignmentId = null, onExit }) {
   const [problem, setProblem] = useState(null);
   const [topicName, setTopicName] = useState(null);
   const [learnMoreUrl, setLearnMoreUrl] = useState(null);
+  // 'degrees' | 'radians' for a problem that can be in either, else null.
+  const [angleUnit, setAngleUnit] = useState(null);
+  // Dropdown options when the answer is a word from a fixed set (else null).
+  const [choices, setChoices] = useState(null);
   const [currentNumber, setCurrentNumber] = useState(null);
   const [total, setTotal] = useState(null);
   const [status, setStatus] = useState('loading'); // loading | active | no_topics | completed
@@ -240,6 +272,8 @@ function MathProblem({ assignmentId = null, onExit }) {
     setProblem(result.problem);
     setTopicName(result.topic_name ?? null);
     setLearnMoreUrl(result.learn_more_url ?? null);
+    setAngleUnit(result.angle_unit ?? null);
+    setChoices(result.choices ?? null);
     setCurrentNumber(result.current_number);
     setTotal(result.total);
     // The backend counts attempts, so a reload resumes the one in progress.
@@ -365,6 +399,33 @@ function MathProblem({ assignmentId = null, onExit }) {
     onSuccess: (data) => applyDeck(data),
     onError: (err) => {
       log.error('Failed to finish assignment now:', err.message);
+      setError(err.message);
+    },
+  });
+
+  // Switch the current card to `unit`: the backend makes the same kind of
+  // problem again in that unit, saves the choice for later cards, and returns
+  // the deck. A 409 (another tab moved on, or the card was revealed) reloads.
+  const switchAngleUnit = useMutation({
+    mutationFn: async ({ unit, fromNumber }) => {
+      const response = await apiFetch(`/deck/angle-unit/?today=${localDay()}${scopeParam}`, {
+        method: 'POST',
+        body: JSON.stringify({ unit, from_number: fromNumber }),
+      });
+      if (response.status === 409) return null;
+      if (!response.ok) throw new Error(`HTTP error! Status: ${response.status}`);
+      return response.json();
+    },
+    onSuccess: (data) => {
+      if (data) {
+        applyDeck(data);
+      } else {
+        log.warn('Angle unit switch was for a stale card; reloading the deck');
+        deckQuery.refetch();
+      }
+    },
+    onError: (err) => {
+      log.error('Failed to switch angle unit:', err.message);
       setError(err.message);
     },
   });
@@ -598,9 +659,16 @@ function MathProblem({ assignmentId = null, onExit }) {
           </div>
           {assignmentLabel}
           {topicName && <span className="math-problem-topic">{topicName}</span>}
+          {angleUnit && (
+            <AngleUnitSelect
+              unit={angleUnit}
+              onChange={(unit) => switchAngleUnit.mutate({ unit, fromNumber: currentNumber })}
+              disabled={switchAngleUnit.isPending}
+            />
+          )}
           <MathProblemDisplay problem={renderMixedLatex(problem)} />
           <span className="math-problem-attempt">Attempt {attempt} of {MAX_ATTEMPTS}</span>
-          <MathProblemResponse resetKey={`${currentNumber}:${problem}`} onSubmit={handleSubmit} />
+          <MathProblemResponse resetKey={`${currentNumber}:${problem}`} onSubmit={handleSubmit} choices={choices} />
         </div>
         <div
           className={`math-problem-card math-problem-face math-problem-face-back ${

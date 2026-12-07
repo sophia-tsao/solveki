@@ -18,6 +18,7 @@ import math
 import random
 from fractions import Fraction
 
+from ._angles import DEGREES, RADIANS, angle_unit
 from ._registry import register
 from ._variants import with_variants
 from ._format import num
@@ -26,6 +27,7 @@ from .lib_geometry_gen import rounded_answer, tex_pi_multiple
 
 _ROUND_HINT = "Give your answer as a decimal rounded to the nearest thousandth."
 _RAD_HINT = "Give your answer in radians rounded to the nearest thousandth."
+_DEG_HINT = "Give your answer in degrees rounded to the nearest thousandth."
 
 
 @register
@@ -91,6 +93,7 @@ def angle_btw_vectors():
     2dp. We use small integer vectors (2D or 3D) and compute
     ``arccos(dot / (|a| |b|))`` in radians. Vectors are guaranteed non-zero.
     """
+    unit = angle_unit(RADIANS)
     dim = random.choice([2, 3])
 
     def _nonzero_vec():
@@ -108,10 +111,12 @@ def angle_btw_vectors():
     # Guard against tiny floating-point overshoot outside [-1, 1].
     cos_theta = max(-1.0, min(1.0, cos_theta))
     angle = math.acos(cos_theta)
+    if unit == DEGREES:
+        angle = math.degrees(angle)
 
     problem = (
         f"Find the angle between the vectors ({_vector_str(a)}) and "
-        f"({_vector_str(b)}). {_RAD_HINT}"
+        f"({_vector_str(b)}). {_DEG_HINT if unit == DEGREES else _RAD_HINT}"
     )
     solution = num(angle)
 
@@ -133,9 +138,10 @@ def angle_btw_vectors():
     )
     s.step(
         r"Substitute into the formula and take the inverse cosine, "
-        r"in radians.",
+        + ("in degrees." if unit == DEGREES else "in radians."),
         rf"\theta = \cos^{{-1}}\left(\frac{{{dot}}}{{\sqrt{{{sq_a}}}\,\sqrt{{{sq_b}}}}}\right)"
-        rf" \approx \cos^{{-1}}({num(cos_theta)}) \approx {solution}",
+        rf" \approx \cos^{{-1}}({num(cos_theta)}) \approx {solution}"
+        + (r"^\circ" if unit == DEGREES else ""),
     )
     rounded_answer(s, solution, angle)
     return problem, solution, s.done()
@@ -227,6 +233,7 @@ def complex_to_polar():
     the modulus ``r = sqrt(a^2 + b^2)`` and argument ``theta = atan2(b, a)`` in
     radians, formatted ``r, theta``.
     """
+    unit = angle_unit(RADIANS)
     a = random.randint(-12, 12)
     b = random.randint(-12, 12)
     # Avoid the origin, whose argument is undefined.
@@ -236,6 +243,11 @@ def complex_to_polar():
 
     modulus = math.sqrt(a * a + b * b)
     argument = math.atan2(b, a)
+    if unit == DEGREES:
+        argument = math.degrees(argument)
+    # A half turn and a quarter turn in the served unit, for the steps.
+    half, quarter, deg = ((r"180^\circ", r"90^\circ", r"^\circ") if unit == DEGREES
+                          else (r"\pi", r"\frac{\pi}{2}", ""))
 
     # Render a + bi cleanly (handle sign of the imaginary part).
     if b >= 0:
@@ -245,8 +257,9 @@ def complex_to_polar():
 
     problem = (
         f"Write the complex number ${expr}$ in polar form. Give the modulus "
-        f"and the argument (in radians), each rounded to the nearest "
-        f"thousandth, formatted as 'r, theta' (e.g. 5, 0.927)."
+        f"and the argument (in {unit}), each rounded to the nearest "
+        f"thousandth, formatted as 'r, theta' (e.g. "
+        f"{'5, 53.13' if unit == DEGREES else '5, 0.927'})."
     )
     solution = f"{num(modulus)}, {num(argument)}"
 
@@ -261,25 +274,24 @@ def complex_to_polar():
         f"Here $a = {a}$ and $b = {b}$.",
         rf"r = \sqrt{{a^2 + b^2}} = \sqrt{{{paren(a)}^2 + {paren(b)}^2}} = \sqrt{{{total}}} {r_value}",
     )
+    between = rf"The argument $\theta$ is the angle to the point $(a, b)$, between $-{half}$ and ${half}$."
     if a > 0:
-        s.step(r"The argument $\theta$ is the angle to the point $(a, b)$, between "
-               r"$-\pi$ and $\pi$. Since $a > 0$, it is just the inverse tangent of $\frac{b}{a}$.",
-               rf"\theta = {arctan} \approx {theta}")
+        s.step(between + r" Since $a > 0$, it is just the inverse tangent of $\frac{b}{a}$.",
+               rf"\theta = {arctan} \approx {theta}{deg}")
     elif a < 0 and b >= 0:
-        s.step(r"The argument $\theta$ is the angle to the point $(a, b)$, between "
-               r"$-\pi$ and $\pi$. Since $a < 0$ and $b \ge 0$, the point is on the left, "
-               r"above (or on) the real axis, so add $\pi$ to the inverse tangent.",
-               rf"\theta = {arctan} + \pi \approx {theta}")
+        s.step(between + r" Since $a < 0$ and $b \ge 0$, the point is on the left, "
+               rf"above (or on) the real axis, so add ${half}$ to the inverse tangent.",
+               rf"\theta = {arctan} + {half} \approx {theta}{deg}")
     elif a < 0:
-        s.step(r"The argument $\theta$ is the angle to the point $(a, b)$, between "
-               r"$-\pi$ and $\pi$. Since $a < 0$ and $b < 0$, the point is in "
-               r"Quadrant III, so subtract $\pi$ from the inverse tangent.",
-               rf"\theta = {arctan} - \pi \approx {theta}")
+        s.step(between + r" Since $a < 0$ and $b < 0$, the point is in "
+               rf"Quadrant III, so subtract ${half}$ from the inverse tangent.",
+               rf"\theta = {arctan} - {half} \approx {theta}{deg}")
     else:
         sign, side = ("", "positive") if b > 0 else ("-", "negative")
+        decimal = "" if unit == DEGREES else rf" \approx {theta}"
         s.step(rf"The argument $\theta$ is the angle to the point $(0, {b})$, which "
                rf"lies on the {side} imaginary axis.",
-               rf"\theta = {sign}\frac{{\pi}}{{2}} \approx {theta}")
+               rf"\theta = {sign}{quarter}{decimal}")
     s.answer(solution, lead="Rounded to the nearest thousandth and formatted as r, theta, the answer is")
     return problem, solution, s.done()
 

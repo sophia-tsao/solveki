@@ -48,6 +48,13 @@ _MAX_CARD_SECONDS = 10 * 60
 # client's MAX_ATTEMPTS (MathProblem.jsx).
 _MAX_ATTEMPTS = 2
 
+# The angle units a card can be switched between (see generators/_angles.py).
+_ANGLE_UNITS = ("degrees", "radians")
+
+# Problems made while remaking a card in another angle unit before giving up
+# (see `_remake_in_unit`).
+_ANGLE_UNIT_TRIES = 20
+
 
 class DeckScope:
     """Which of a student's decks for the day a request is about (see `_request_scope`).
@@ -1370,6 +1377,7 @@ def _deck_state(user, deck, scope):
         return {"no_topics": True}
     if deck.current_index >= total:
         return {"completed": True, "total": total}
+    _match_angle_unit(user, deck)
     current = deck.problems[deck.current_index]
     topic = _topic_meta(current.get("topic_id"))
     # The solution is deliberately left out: anything here is readable in the
@@ -1385,6 +1393,13 @@ def _deck_state(user, deck, scope):
         # handing out fresh attempts.
         "attempt": min(deck.attempts + 1, _MAX_ATTEMPTS),
     }
+    # A problem that can be in degrees or radians says which it's in, so the
+    # card offers the switch (see `set_angle_unit`).
+    if current.get("angle_unit"):
+        state["angle_unit"] = current["angle_unit"]
+    # A worded answer from a fixed set is picked from a dropdown of these.
+    if current.get("choices"):
+        state["choices"] = current["choices"]
     # A card whose attempts are used up was already revealed by `check_answer`,
     # so it carries the same reveal: a reload (or leaving the page and coming
     # back) reopens it on its incorrect back face rather than the problem.
@@ -1394,6 +1409,57 @@ def _deck_state(user, deck, scope):
             "steps": current.get("steps", []),
         }
     return state
+
+
+def _remake_in_unit(card, unit):
+    """`card`'s problem made again with its angles in `unit`, or None if it can't be.
+
+    Keeps the card's topic and question type (`variant`). A type can still pick
+    among several asks of which only some involve angles, so this tries a few
+    times for one in `unit`.
+    """
+    topic = Topic.objects.filter(id=card.get("topic_id")).first()
+    if topic is None:
+        return None
+    variant = card.get("variant")
+    for _ in range(_ANGLE_UNIT_TRIES):
+        try:
+            made = _make_problem_for_topic(topic, variant=variant, angle_unit=unit)
+        except KeyError:
+            # The stored question type no longer exists: any type will do.
+            variant = None
+            continue
+        if made is not None and made.get("angle_unit") == unit:
+            return made
+    return None
+
+
+def _switch_card_unit(deck, unit):
+    """Replace the deck's current card with the same kind of problem in `unit`. False if it can't be."""
+    card = deck.problems[deck.current_index]
+    made = _remake_in_unit(card, unit)
+    if made is None:
+        logger.warning("Couldn't remake topic %s's card in %s", card.get("topic_id"), unit)
+        return False
+    deck.problems[deck.current_index] = {**card, **made}
+    deck.save(update_fields=["problems"])
+    return True
+
+
+def _match_angle_unit(user, deck):
+    """Serve the deck's current card in the student's chosen angle unit, if it can be in either.
+
+    Cards are made ahead of time, so one made before the student picked a unit
+    (or in another deck) is switched when it comes up. Only an untouched card
+    switches: one the student has already tried keeps its problem.
+    """
+    card = deck.problems[deck.current_index]
+    unit = card.get("angle_unit")
+    if not unit or deck.attempts:
+        return
+    preferred = Settings.load(user).angle_unit
+    if preferred and preferred != unit:
+        _switch_card_unit(deck, preferred)
 
 
 def _topic_meta(topic_id):
@@ -1553,6 +1619,54 @@ def finish_assignment_now(request):
     _regenerate_deck(request.user, deck, today, scope)
     _record_practice(request.user, today)
     logger.info("User %s chose to finish assignment %s today", request.user.id, scope.assignment_id)
+    return JsonResponse(_deck_payload(request.user, deck, scope))
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def set_angle_unit(request):
+    """Switch the current card, and the student's later ones, to degrees or radians.
+
+    Body: `{"unit": "degrees"|"radians", "from_number": int}`, where
+    `from_number` is the 1-based card the client is showing. Saves `unit` as
+    the student's preference, which later cards follow (`_match_angle_unit`),
+    and makes the current card again in it: the same topic and question type,
+    with new numbers in the new unit. Attempts already used on the card still
+    count. Responds with the deck payload.
+
+    400 for an unknown unit. 409 if `from_number` isn't the current card, the
+    card can't be in either unit, or its solution has been revealed (switching
+    then would just hand out a fresh problem with the answer in view).
+    """
+    auth = _require_auth(request)
+    if auth:
+        return auth
+    scope, response = _request_scope(request)
+    if response:
+        if response.status_code != 200:
+            return response
+        return JsonResponse({"error": "stale card"}, status=409)
+    body = _advance_body(request)
+    unit = body.get("unit")
+    if unit not in _ANGLE_UNITS:
+        return JsonResponse({"error": "unit must be 'degrees' or 'radians'"}, status=400)
+    settings = Settings.load(request.user)
+    if settings.angle_unit != unit:
+        settings.angle_unit = unit
+        settings.save(update_fields=["angle_unit"])
+    today = _client_today(request)
+    deck = DailyDeck.objects.filter(
+        user=request.user, date=today, assignment_id=scope.assignment_id
+    ).first()
+    total = _visible_total(request.user, deck) if deck else 0
+    if deck is None or deck.current_index >= total or body.get("from_number") != deck.current_index + 1:
+        return JsonResponse({"error": "stale card"}, status=409)
+    card = deck.problems[deck.current_index]
+    if not card.get("angle_unit") or deck.attempts >= _MAX_ATTEMPTS:
+        return JsonResponse({"error": "this card can't switch units"}, status=409)
+    if card["angle_unit"] != unit:
+        _switch_card_unit(deck, unit)
+    logger.info("User %s switched angle unit to %s", request.user.id, unit)
     return JsonResponse(_deck_payload(request.user, deck, scope))
 
 
