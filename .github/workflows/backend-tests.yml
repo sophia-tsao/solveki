@@ -112,6 +112,11 @@ jobs:
           git worktree add ../live origin/main
           cd ../live/backend
           pip install .
+          # main's settings may predate the sslmode=disable opt-out and insist
+          # on SSL, which the CI Postgres doesn't offer; override it here.
+          echo 'from config.settings import *  # noqa' > "$RUNNER_TEMP/compat_settings.py"
+          echo 'DATABASES["default"].setdefault("OPTIONS", {})["sslmode"] = "disable"' >> "$RUNNER_TEMP/compat_settings.py"
+          export PYTHONPATH="$RUNNER_TEMP:$PWD" DJANGO_SETTINGS_MODULE=compat_settings
           # --keepdb reuses the branch-migrated test_solveki. Migrations main
           # doesn't know about are ignored, so the schema stays the branch's.
           python manage.py test --noinput --keepdb
