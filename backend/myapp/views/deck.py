@@ -4,6 +4,7 @@ import logging
 from collections import Counter, defaultdict
 
 from django.conf import settings as django_settings
+from django.db import IntegrityError, transaction
 from django.http import Http404, JsonResponse
 from django.views.decorators.http import require_http_methods
 from django.views.decorators.csrf import csrf_exempt
@@ -1162,10 +1163,22 @@ def _get_or_create_today_deck(user, today, scope=_REVIEW_SCOPE):
             "Built new deck for user %s (assignment %s) with %d problems",
             user.id, scope.assignment_id, len(problems),
         )
-        return DailyDeck.objects.create(
-            user=user, date=today, assignment_id=scope.assignment_id,
-            problems=problems, current_index=0,
-        )
+        try:
+            # The savepoint keeps a lost race from poisoning an outer transaction.
+            with transaction.atomic():
+                return DailyDeck.objects.create(
+                    user=user, date=today, assignment_id=scope.assignment_id,
+                    problems=problems, current_index=0,
+                )
+        except IntegrityError:
+            # Another request for the same deck (a reload or a second tab while
+            # this one was building) saved it first. Use theirs, so both
+            # requests show the same cards, instead of failing with a 500.
+            logger.info(
+                "Deck for user %s (assignment %s) was built concurrently; using the saved one",
+                user.id, scope.assignment_id,
+            )
+            return DailyDeck.objects.get(user=user, date=today, assignment_id=scope.assignment_id)
     # A topic toggle or a new assignment since this deck was last loaded only
     # flagged it stale (see _mark_deck_stale); reconcile the unanswered tail now,
     # on the practice-page load, rather than on every toggle.

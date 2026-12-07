@@ -41,13 +41,36 @@ export async function fetchMe() {
   return res.json();
 }
 
+// Pause before retrying a failed sign-in. Exported so tests can shorten it.
+export const LOGIN_RETRY_DELAY = { ms: 800 };
+
+// Sign-in retries once on a network failure or a 5xx: those are server-side
+// blips (e.g. a database connection dropped while the server sat idle), and
+// a second try right away almost always succeeds. A 4xx (bad or expired token,
+// unverified email) is a real answer and is never retried. Retrying is safe:
+// the endpoint finds-or-creates the account, so a repeat can't make a second one.
+async function postGoogleCredential(credential) {
+  const send = () =>
+    apiFetch('/auth/google/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ credential }),
+    });
+  try {
+    const res = await send();
+    if (res.status < 500) return res;
+    log.warn(`Sign-in got ${res.status}; retrying once`);
+  } catch (err) {
+    log.warn('Sign-in request failed; retrying once:', err.message);
+  }
+  await new Promise((resolve) => setTimeout(resolve, LOGIN_RETRY_DELAY.ms));
+  return send();
+}
+
 export async function loginWithGoogle(credential) {
-  const res = await apiFetch('/auth/google/', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ credential }),
-  });
-  const data = await res.json();
+  const res = await postGoogleCredential(credential);
+  // A 5xx from a proxy can be an HTML page, so don't let parsing mask the status.
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     log.error('Google login failed:', data.error || res.status);
     throw new Error(data.error || `HTTP error! Status: ${res.status}`);

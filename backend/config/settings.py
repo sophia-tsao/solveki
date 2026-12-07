@@ -142,15 +142,28 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # https://docs.djangoproject.com/en/6.0/ref/settings/#databases
 
 # Uses DATABASE_URL if set (e.g. Neon Postgres in production), otherwise falls
-# back to the local SQLite file for development. conn_max_age keeps connections
-# alive between requests; ssl_require forces TLS for the managed Postgres.
+# back to the local SQLite file for development.
+#
+# Connection reuse: conn_max_age keeps a connection open between requests to
+# skip the TLS handshake. Neon closes idle connections when its compute
+# suspends (~5 min idle), so a reused connection can be dead; without a check
+# the first query after a quiet spell fails ("SSL connection has been closed
+# unexpectedly"), which broke sign-in on 2026-12-03. conn_health_checks pings a
+# reused connection at the start of each request and reconnects if it's gone,
+# and the short conn_max_age makes dead connections rare to begin with.
+# test_db_resilience guards both.
+#
+# ssl_require forces TLS for the managed Postgres; a URL that says
+# sslmode=disable (a local or CI Postgres container) opts out.
 import dj_database_url  # noqa: E402
 
+_DATABASE_URL = os.environ.get('DATABASE_URL', '')
 DATABASES = {
     'default': dj_database_url.config(
         default=f'sqlite:///{BASE_DIR / "db.sqlite3"}',
-        conn_max_age=600,
-        ssl_require=os.environ.get('DATABASE_URL', '').startswith('postgres'),
+        conn_max_age=60,
+        conn_health_checks=True,
+        ssl_require=_DATABASE_URL.startswith('postgres') and 'sslmode=disable' not in _DATABASE_URL,
     )
 }
 
