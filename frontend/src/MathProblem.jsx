@@ -7,6 +7,7 @@ import MathProblemDisplay from './MathProblemDisplay.jsx'
 import MathProblemResponse from './MathProblemResponse.jsx'
 import SolutionSteps from './SolutionSteps.jsx';
 import { apiFetch, localDay } from './auth.js';
+import { useCardFocus } from './cardFocus.js';
 import { createLogger } from './logger.js';
 
 const log = createLogger('deck');
@@ -234,6 +235,8 @@ function MathProblem({ assignmentId = null, onExit }) {
   // Reported with the advance so teachers can see time spent reviewing.
   const shownAtRef = useRef(Date.now());
   const answerSecondsRef = useRef(0);
+  // Page-focus measurements over the same span, sent with the advance too.
+  const cardFocus = useCardFocus();
   // The student's last (wrong) answer, sent with a report so admins can see it.
   const lastAnswerRef = useRef('');
   const MAX_ATTEMPTS = 2;
@@ -294,11 +297,13 @@ function MathProblem({ assignmentId = null, onExit }) {
     }
     setStatus('active');
     shownAtRef.current = Date.now();
-  }, [celebrate]);
+    cardFocus.reset();
+  }, [celebrate, cardFocus]);
 
   // Freeze the time spent on the current card at the moment it's answered.
   const stopCardTimer = () => {
     answerSecondsRef.current = Math.round((Date.now() - shownAtRef.current) / 1000);
+    cardFocus.freeze();
     return answerSecondsRef.current;
   };
 
@@ -363,7 +368,8 @@ function MathProblem({ assignmentId = null, onExit }) {
   // card it's showing, so a stray leftover timer — e.g. the correct-answer
   // timer from finishing yesterday's last card, firing after the deck has
   // rolled over to today's card 1 — can't step the fresh deck past card 1.
-  // `seconds` is how long the student spent answering the card being left.
+  // `seconds` is how long the student spent answering the card being left, and
+  // `focus` the page-focus measurements over that time (see cardFocus.js).
   // `report`, when set, files a problem report against that card.
   const advanceDeck = useMutation({
     mutationFn: async ({ outcome, fromNumber, seconds, report }) => {
@@ -371,6 +377,7 @@ function MathProblem({ assignmentId = null, onExit }) {
       if (typeof outcome === 'string') body.outcome = outcome;
       if (typeof fromNumber === 'number') body.from_number = fromNumber;
       if (typeof seconds === 'number') body.seconds = seconds;
+      if (typeof outcome === 'string') body.focus = cardFocus.snapshot();
       if (report) body.report = report;
       const response = await apiFetch(`/deck/advance/?today=${localDay()}${scopeParam}`, {
         method: 'POST',

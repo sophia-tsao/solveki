@@ -6,7 +6,7 @@ from django.utils.safestring import mark_safe
 from .models import (
     Course, Topic, Settings, Classroom, ClassEnrollment, Assignment,
     AssignmentTopic, AssignmentClass, StudentAssignment, ProblemReport,
-    AccessEvent,
+    AccessEvent, ActivityFlag,
 )
 
 
@@ -55,8 +55,9 @@ class TopicAdmin(admin.ModelAdmin):
 # user set their own role once), so expose it here.
 @admin.register(Settings)
 class SettingsAdmin(admin.ModelAdmin):
-    list_display = ("user_id", "role", "role_chosen", "questions_per_day")
+    list_display = ("user_id", "role", "role_chosen", "questions_per_day", "flag_count")
     list_filter = ("role",)
+    readonly_fields = ("flag_count",)
     search_fields = ("=user__id",)
     exclude = ("display_name_ct", "email_lookup")
 
@@ -168,4 +169,24 @@ class AccessEventAdmin(admin.ModelAdmin):
         return False
 
     def has_delete_permission(self, request, obj=None):
+        return False
+
+
+# Days on which several correct answers came after leaving the page or opening
+# a browser side panel (see activity_signals). Read-only, and keyed by user id
+# only: no names. Not a finding of cheating, just what teachers are told to
+# check in about.
+@admin.register(ActivityFlag)
+class ActivityFlagAdmin(admin.ModelAdmin):
+    list_display = ("date", "user_id", "assignment_id", "unusual_cards", "graded_cards", "created_at")
+    list_filter = ("date",)
+    search_fields = ("=user__id",)
+    date_hierarchy = "date"
+    exclude = ("user",)
+    readonly_fields = ("user_id", "assignment", "date", "unusual_cards", "graded_cards", "created_at")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
         return False

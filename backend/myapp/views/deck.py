@@ -17,7 +17,7 @@ from ..models import (
 )
 from .common import _require_auth
 from .problems import _make_problem_for_topic
-from .. import practice, srs
+from .. import activity_signals, practice, srs
 from ..answers import answer_matches
 
 logger = logging.getLogger(__name__)
@@ -1518,6 +1518,11 @@ def advance_deck(request):
     stray advance with no answer (the midnight-rollover case) simply doesn't
     grade or count.
 
+    The optional `focus` holds the card's page-focus measurements (time hidden,
+    time unfocused, page resizes). They're stored on the `AnswerRecord` as
+    summaries (see `activity_signals`) and may raise a teacher-only
+    `ActivityFlag`; nothing about them is ever sent back to the student.
+
     An optional `report` (`{"reason", "details", "user_answer"}`) files a
     `ProblemReport` against the card being left (see `_record_report`). The
     client sends it alongside `outcome: "correct_first"`, so reporting a faulty
@@ -1562,8 +1567,10 @@ def advance_deck(request):
         if graded:
             AnswerRecord.objects.create(
                 user=request.user, topic_id=topic_id, date=today, outcome=outcome,
-                seconds=_advance_seconds(request),
+                seconds=_advance_seconds(request), assignment_id=deck.assignment_id,
+                **activity_signals.card_signals(_advance_body(request).get("focus"), outcome),
             )
+            activity_signals.maybe_flag(request.user, today, deck.assignment_id)
             _grade_topic(request.user, topic_id, today)
         _record_report(request, card, today)
         deck.current_index += 1

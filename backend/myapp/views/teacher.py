@@ -13,7 +13,7 @@ from .. import privacy
 from ..models import (
     Assignment, Classroom, ClassEnrollment, Topic, TopicReview, Settings,
     AssignmentClass, AssignmentTopic, StudentAssignment, AnswerRecord,
-    DailyTopicGrade, UserTopicSelection,
+    DailyTopicGrade, UserTopicSelection, ActivityFlag,
 )
 from .common import _require_teacher
 from .deck import _client_today, _effective_due_dates, _interval_band, _ordered_topics
@@ -48,6 +48,10 @@ NOT_STARTED_HOURS = 48
 NEEDS_HELP_DAYS = 14
 TROUBLE_ACCURACY = 70
 TROUBLE_LIMIT = 2
+# Days of `ActivityFlag`s behind the "worth a check-in" note on the teacher
+# home, and on a student's page.
+UNUSUAL_DAYS = 7
+STUDENT_UNUSUAL_DAYS = 14
 DUE_SOON_DAYS = 7
 DUE_SOON_LIMIT = 5
 _SEVERITY_ORDER = {"crit": 0, "warn": 1, "info": 2}
@@ -362,6 +366,20 @@ def _attention_items(request, student_ids, class_id, today, now, week, assignmen
             "_rank": (spot["accuracy"], 0),
         })
 
+    # Correct answers that came after leaving the page or opening a browser side
+    # panel (see activity_signals). Worded for the teacher as a prompt to check
+    # in, never as a finding; one item per student, summed over the window.
+    flags = _activity_flags(teacher, ids, today, UNUSUAL_DAYS)
+    for sid, rows in flags.items():
+        unusual = sum(r["unusual_cards"] for r in rows)
+        name = names.get(sid, "(unknown)")
+        items.append({
+            "type": "check_in", "severity": "info", "student_id": sid,
+            "name": name, "class_id": home.get(sid),
+            "headline": f"Worth a check-in: {name}", "note": _check_in_note(rows),
+            "_rank": (-unusual, 0),
+        })
+
     soon = now + datetime.timedelta(hours=NOT_STARTED_HOURS)
     for a in assignments:
         info = summaries[a.id]
@@ -385,6 +403,58 @@ def _attention_items(request, student_ids, class_id, today, now, week, assignmen
     return items[:ATTENTION_LIMIT]
 
 
+# How a check-in note ends: the signals have innocent explanations, and a
+# second device leaves none at all, so the teacher is never told it's proof.
+CHECK_IN_CAVEAT = "There can be innocent reasons, so treat this as a reason to talk, not as proof."
+
+
+def _short_date(iso):
+    d = datetime.date.fromisoformat(iso)
+    return f"{d:%b} {d.day}"
+
+
+def _check_in_note(rows):
+    """The teacher-facing sentence for a student's recent `_activity_flags` rows.
+
+    Built server-side and sent only in teacher responses, so this wording never
+    ships in the app's JavaScript, which students download too.
+    """
+    unusual = sum(r["unusual_cards"] for r in rows)
+    graded = sum(r["graded_cards"] for r in rows)
+    if len(rows) == 1:
+        r = rows[0]
+        where = f" on “{r['title']}”" if r["title"] else ""
+        when = f"{where}, {_short_date(r['date'])}"
+    else:
+        when = f" over {len(rows)} days (latest {_short_date(rows[0]['date'])})"
+    return (
+        f"{unusual} of {graded} answers were correct right after leaving the page "
+        f"or opening a browser side panel{when}. {CHECK_IN_CAVEAT}"
+    )
+
+
+def _activity_flags(teacher, student_ids, today, days):
+    """Student id -> their `ActivityFlag`s over the last `days` days, newest first.
+
+    Each is `{date, title, unusual_cards, graded_cards}`; `title` is the
+    flagged deck's assignment when it's the teacher's own, else None (the
+    review deck, or another teacher's assignment, whose title isn't theirs to see).
+    """
+    out = {}
+    for flag in (
+        ActivityFlag.objects.filter(
+            user_id__in=student_ids, date__gte=today - datetime.timedelta(days=days - 1), date__lte=today,
+        ).select_related("assignment").order_by("-date", "-id")
+    ):
+        a = flag.assignment
+        out.setdefault(flag.user_id, []).append({
+            "date": flag.date.isoformat(),
+            "title": a.title if a is not None and a.teacher_id == teacher.id else None,
+            "unusual_cards": flag.unusual_cards, "graded_cards": flag.graded_cards,
+        })
+    return out
+
+
 @csrf_exempt
 @require_http_methods(["GET"])
 def overview_summary(request):
@@ -399,7 +469,8 @@ def overview_summary(request):
     - ``needs_attention``: up to `ATTENTION_LIMIT` items, most urgent first —
       students overdue and/or gone quiet, students who finished at the card cap
       without getting solid ("needs help"), trouble-spot topics with who
-      missed them, and assignments due soon that students haven't started;
+      missed them, assignments due soon that students haven't started, and
+      students worth a check-in (`check_in`, see `_check_in_note`);
     - ``due_soon``: open assignments due in the next `DUE_SOON_DAYS` days.
     """
     guard = _require_teacher(request)
@@ -744,6 +815,10 @@ def student_detail(request, student_id):
         "upcoming": upcoming,
         "assignments": assignments_out,
         "activity": practice_activity(student, today),
+        "check_ins": [
+            {"date": r["date"], "headline": "Worth a check-in", "note": _check_in_note([r])}
+            for r in _activity_flags(request.user, [student.id], today, STUDENT_UNUSUAL_DAYS).get(student.id, [])
+        ],
         "struggled": struggled_topics(
             [student.id], since=today - datetime.timedelta(days=STRUGGLE_DAYS - 1),
         ),

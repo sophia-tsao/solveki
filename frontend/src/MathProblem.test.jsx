@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithClient } from './test-utils.jsx';
@@ -515,9 +515,96 @@ describe('MathProblem — time on card', () => {
       now += 5_000; // the "Correct!" dwell before the advance doesn't count
 
       await waitFor(
-        () => expect(advanceBody()).toEqual({ outcome: 'correct_first', from_number: 1, seconds: 12 }),
+        () => expect(advanceBody()).toEqual({
+          outcome: 'correct_first', from_number: 1, seconds: 12,
+          focus: { hidden_ms: 0, blur_ms: 0, blurs: 0, resizes: [] },
+        }),
         { timeout: 2500 },
       );
+    } finally {
+      clock.mockRestore();
+    }
+  });
+});
+
+describe('MathProblem — page focus on card', () => {
+  // Set the page's size as the browser would report it, then fire `resize`.
+  function resizePage(props) {
+    for (const [key, value] of Object.entries(props)) {
+      Object.defineProperty(window, key, { configurable: true, value });
+    }
+    window.dispatchEvent(new Event('resize'));
+  }
+  const SHAPE = {
+    innerWidth: 1752, innerHeight: 1305, outerWidth: 2560, outerHeight: 1392,
+    screenX: 0, screenY: 0, devicePixelRatio: 1,
+  };
+  const original = Object.fromEntries(Object.keys(SHAPE).map((k) => [k, window[k]]));
+  afterEach(() => {
+    for (const [key, value] of Object.entries(original)) {
+      Object.defineProperty(window, key, { configurable: true, value });
+    }
+  });
+
+  it('reports time away and a side-panel-like resize before the answer', async () => {
+    resizePage(SHAPE);
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      apiFetch
+        .mockResolvedValueOnce(deckResponse(ACTIVE_DECK))
+        .mockResolvedValueOnce(CHECK_CORRECT)
+        .mockResolvedValueOnce(deckResponse({ ...ACTIVE_DECK, current_number: 2 }));
+      const user = userEvent.setup();
+      renderWithClient(<MathProblem />);
+      await findQuestion(1, 3);
+
+      window.dispatchEvent(new Event('blur'));
+      now += 2_000;
+      // The page narrows by about half inside an unchanged window.
+      resizePage({ ...SHAPE, innerWidth: 924, innerHeight: 1289 });
+      await new Promise((r) => setTimeout(r, 450)); // let the resize settle
+      now += 6_000;
+      window.dispatchEvent(new Event('focus'));
+
+      await user.type(screen.getByRole('textbox'), '4');
+      await user.click(screen.getByRole('button'));
+
+      await waitFor(() => expect(advanceBody()?.focus).toEqual({
+        hidden_ms: 0, blur_ms: 8_000, blurs: 1,
+        resizes: [{ after_blur_ms: 2_000, dw: -0.473, dh: -0.012, outer: false, zoom: false }],
+      }), { timeout: 2500 });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('starts each card fresh', async () => {
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      apiFetch
+        .mockResolvedValueOnce(deckResponse(ACTIVE_DECK))
+        .mockResolvedValueOnce(CHECK_CORRECT)
+        .mockResolvedValueOnce(deckResponse({ ...ACTIVE_DECK, current_number: 2 }))
+        .mockResolvedValueOnce(CHECK_CORRECT)
+        .mockResolvedValueOnce(deckResponse({ ...ACTIVE_DECK, current_number: 3 }));
+      const user = userEvent.setup();
+      renderWithClient(<MathProblem />);
+      await findQuestion(1, 3);
+
+      window.dispatchEvent(new Event('blur'));
+      now += 5_000;
+      window.dispatchEvent(new Event('focus'));
+      await user.type(screen.getByRole('textbox'), '4');
+      await user.click(screen.getByRole('button'));
+      await waitFor(() => expect(advanceBody()?.focus.blurs).toBe(1), { timeout: 2500 });
+
+      await findQuestion(2, 3);
+      await user.type(screen.getByRole('textbox'), '4');
+      await user.click(screen.getByRole('button'));
+      await waitFor(() => expect(advanceBody()?.from_number).toBe(2), { timeout: 2500 });
+      expect(advanceBody().focus).toEqual({ hidden_ms: 0, blur_ms: 0, blurs: 0, resizes: [] });
     } finally {
       clock.mockRestore();
     }
