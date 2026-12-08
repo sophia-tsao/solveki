@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderWithClient } from './test-utils.jsx';
 
 vi.mock('./auth.js', () => ({ apiFetch: vi.fn(), localDay: vi.fn(() => '2026-07-20') }));
@@ -208,6 +209,139 @@ describe('CourseList', () => {
     expect(checkboxFor('Linear equations')).toBeChecked();
     expect(checkboxFor('Quadratics')).not.toBeChecked();
     expect(courseCheckbox.indeterminate).toBe(true);
+  });
+
+  // Leaving the page unmounts CourseList, but the app keeps one query cache for
+  // the whole session. These remount under the same client to match that, with
+  // a fake server that remembers selections.
+  describe('selection state when the page is opened again', () => {
+    function fakeServer(initiallySelected = []) {
+      const selected = new Set(initiallySelected);
+      const topics = () =>
+        ALL_TOPICS.map((t) => ({ ...t, selection_status: selected.has(t.id) ? 'selected' : 'unselected' }));
+      apiFetch.mockImplementation((url, options = {}) => {
+        if (url === '/courses/') {
+          const status = ALGEBRA_TOPICS.every((t) => selected.has(t.id))
+            ? 'all' : ALGEBRA_TOPICS.some((t) => selected.has(t.id)) ? 'partial' : 'none';
+          return Promise.resolve(jsonResponse({
+            courses: [{ ...COURSES[0], topic_selection_status: status }, COURSES[1]],
+          }));
+        }
+        if (url === '/topics/') return Promise.resolve(jsonResponse({ topics: topics() }));
+        if (url === '/courses/1/topics')
+          return Promise.resolve(jsonResponse({ topics: topics().filter((t) => t.course_id === 1) }));
+        const toggle = url.match(/^\/topics\/(\d+)\/select/);
+        if (toggle && options.method === 'PATCH') {
+          const id = Number(toggle[1]);
+          if (JSON.parse(options.body).is_selected) selected.add(id);
+          else selected.delete(id);
+          return Promise.resolve(jsonResponse({ id, is_selected: selected.has(id) }));
+        }
+        return Promise.resolve(jsonResponse({}));
+      });
+      return selected;
+    }
+
+    const client = () => new QueryClient({
+      defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, gcTime: Infinity } },
+    });
+    const mount = (queryClient) =>
+      render(<QueryClientProvider client={queryClient}><CourseList /></QueryClientProvider>);
+    const checkboxFor = (name) => screen.getByText(name).closest('li').querySelector('input');
+
+    async function openAlgebra(user) {
+      await screen.findByText('Algebra');
+      await user.click(screen.getByText('Algebra'));
+      await screen.findByText('Linear equations');
+    }
+
+    it('still shows a topic selected after leaving and coming back', async () => {
+      fakeServer();
+      const queryClient = client();
+      const user = userEvent.setup();
+      const first = mount(queryClient);
+      await openAlgebra(user);
+      await user.click(checkboxFor('Linear equations'));
+      await waitFor(() => expect(checkboxFor('Linear equations')).toBeChecked());
+      await waitFor(() => expect(apiFetch).toHaveBeenCalledWith(
+        '/topics/10/select?today=2026-07-20', expect.objectContaining({ method: 'PATCH' })));
+
+      first.unmount(); // e.g. off to practice
+      mount(queryClient); // and back, within the old 5-minute cache window
+      await openAlgebra(user);
+
+      await waitFor(() => expect(checkboxFor('Linear equations')).toBeChecked());
+      expect(checkboxFor('Quadratics')).not.toBeChecked();
+    });
+
+    it('shows a selection made elsewhere (e.g. the diagnostic) when the page is reopened', async () => {
+      const selected = fakeServer();
+      const queryClient = client();
+      const user = userEvent.setup();
+      const first = mount(queryClient);
+      await openAlgebra(user);
+      expect(checkboxFor('Quadratics')).not.toBeChecked();
+
+      first.unmount();
+      selected.add(11); // the diagnostic or an assignment selected it on the server
+      mount(queryClient);
+      await openAlgebra(user);
+
+      await waitFor(() => expect(checkboxFor('Quadratics')).toBeChecked());
+    });
+
+    it('rolls the cached state back too when saving a toggle fails', async () => {
+      fakeServer();
+      const base = apiFetch.getMockImplementation();
+      apiFetch.mockImplementation((url, options = {}) =>
+        options.method === 'PATCH'
+          ? Promise.resolve(jsonResponse({}, { ok: false, status: 500 }))
+          : base(url, options));
+      const queryClient = client();
+      const user = userEvent.setup();
+      const first = mount(queryClient);
+      await openAlgebra(user);
+      await user.click(checkboxFor('Linear equations'));
+      await screen.findByText(/Error: HTTP error! Status: 500/);
+      expect(checkboxFor('Linear equations')).not.toBeChecked();
+
+      first.unmount();
+      apiFetch.mockImplementation((url, options = {}) =>
+        // Hold the refetch so the page shows only what the cache says.
+        url === '/topics/' ? new Promise(() => {}) : base(url, options));
+      mount(queryClient);
+      await openAlgebra(user);
+
+      expect(checkboxFor('Linear equations')).not.toBeChecked();
+    });
+
+    it('still shows a whole course selected after leaving and coming back', async () => {
+      fakeServer();
+      const queryClient = client();
+      const user = userEvent.setup();
+      apiFetch.mockImplementation(((base) => (url, options = {}) => {
+        if (url.startsWith('/courses/1/select') && options.method === 'PATCH') {
+          // Selecting the course selects each of its topics on the server.
+          ALGEBRA_TOPICS.forEach((t) => base(`/topics/${t.id}/select`, {
+            method: 'PATCH', body: JSON.stringify({ is_selected: true }),
+          }));
+          return Promise.resolve(jsonResponse({ course_id: 1, is_selected: true }));
+        }
+        return base(url, options);
+      })(apiFetch.getMockImplementation()));
+      const first = mount(queryClient);
+      await openAlgebra(user);
+      const [courseCheckbox] = screen.getAllByRole('checkbox');
+      await user.click(courseCheckbox);
+      await waitFor(() => expect(checkboxFor('Quadratics')).toBeChecked());
+
+      first.unmount();
+      mount(queryClient);
+      await openAlgebra(user);
+
+      await waitFor(() => expect(checkboxFor('Linear equations')).toBeChecked());
+      expect(checkboxFor('Quadratics')).toBeChecked();
+    });
   });
 
   describe('diagnostic entry button', () => {
