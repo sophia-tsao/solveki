@@ -16,6 +16,7 @@
   "dependencies": {
     "@tanstack/react-query": "^5.101.4",
     "katex": "^0.17.0",
+    "mathlive": "^0.111.4",
     "react": "^19.2.7",
     "react-dom": "^19.2.7"
   },

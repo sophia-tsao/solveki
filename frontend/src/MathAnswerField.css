@@ -1,0 +1,69 @@
+/* The math answer box and its symbol buttons (MathAnswerField.jsx). The box
+   itself also carries .math-problem-input, so it shares the text box's border,
+   focus ring and red "incorrect" state. */
+
+.math-answer {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.math-answer-field {
+    display: block;
+    width: 100%;
+    /* Room for a stacked fraction without the box jumping in height. */
+    min-height: 50px;
+    padding: 8px 12px;
+    font-size: 20px;
+    background: #ffffff;
+    --caret-color: #2563eb;
+    --selection-background-color: rgba(37, 99, 235, 0.18);
+    --contains-highlight-background-color: transparent;
+}
+
+/* <math-field> takes focus inside its shadow root, so :focus-within. */
+.math-answer-field:focus-within {
+    border-color: #2563eb;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.math-answer-field.incorrect:focus-within {
+    border-color: #dc2626;
+    box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.12);
+}
+
+/* The menu toggle offers LaTeX editing and colors: not for students. */
+.math-answer-field::part(menu-toggle) {
+    display: none;
+}
+
+.math-answer-symbols {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
+}
+
+.math-answer-symbol {
+    min-width: 34px;
+    height: 32px;
+    padding: 0 4px;
+    font-size: 14px;
+    color: #111827;
+    background: #f5f7fb;
+    border: 1px solid #dde3ed;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.math-answer-symbol:hover {
+    background: #e8eefb;
+    border-color: #c3d0ea;
+}
+
+.math-answer-symbol:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 1px;
+}
