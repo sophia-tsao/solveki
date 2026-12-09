@@ -1,0 +1,129 @@
+/* A topic name in the topic pickers that previews an example problem. Looks
+   like the plain name it replaces, with a dotted underline hinting at more. */
+.topic-example-trigger {
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: none;
+  cursor: help;
+  text-decoration: underline dotted transparent;
+  text-underline-offset: 3px;
+  transition: color 0.15s ease, text-decoration-color 0.15s ease;
+}
+
+.topic-example-trigger:hover,
+.topic-example-trigger:focus-visible,
+.topic-example-trigger.active {
+  color: var(--brand-ink);
+  text-decoration-color: currentColor;
+}
+
+/* Fixed to the viewport (portalled to <body>); placed by TopicExample.jsx. */
+.topic-example-popover {
+  position: fixed;
+  z-index: 1000;
+  box-sizing: border-box;
+  width: min(380px, calc(100vw - 16px));
+  overflow-y: auto;
+  padding: 12px 14px 14px;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink);
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+  cursor: auto;
+  user-select: text;
+}
+
+.topic-example-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.topic-example-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--brand);
+}
+
+.topic-example-close {
+  padding: 0 4px;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--ink-3);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.topic-example-close:hover {
+  color: var(--ink);
+}
+
+.topic-example-problem {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+
+.topic-example-choices {
+  margin: 0 0 6px;
+  color: var(--ink-2);
+}
+
+.topic-example-answer {
+  margin: 0 0 10px;
+  padding: 6px 10px;
+  background: var(--ok-bg);
+  border-radius: 6px;
+}
+
+.topic-example-label {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.topic-example-answer .topic-example-label {
+  color: var(--ok);
+}
+
+.topic-example-popover .solution-steps-list {
+  font-size: 13.5px;
+}
+
+.topic-example-status {
+  margin: 0;
+  color: var(--ink-3);
+}
+
+.topic-example-another {
+  margin-top: 10px;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--brand);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.topic-example-another:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.topic-example-another:disabled {
+  color: var(--ink-4);
+  cursor: default;
+}

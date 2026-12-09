@@ -463,3 +463,46 @@ class TopicToggleDeckRegenerationTests(TestCase):
         self.client.get("/deck/")
         deck.refresh_from_db()
         self.assertFalse(deck.needs_regen)
+
+
+class TopicExampleTests(TestCase):
+    """GET /topics/<id>/example/: a sample problem shown in the topic pickers."""
+
+    def setUp(self):
+        self.client = Client()
+        self.user = make_user()
+        self.client.force_login(self.user)
+        self.course = make_course()
+
+    def test_returns_problem_solution_and_steps(self):
+        topic = make_topic(self.course, generator_name="gcd")
+        res = self.client.get(f"/topics/{topic.id}/example/")
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertTrue(data["problem"])
+        self.assertTrue(data["solution"])
+        self.assertNotIn("$", data["solution"])
+        self.assertIsInstance(data["steps"], list)
+        # Internal bookkeeping never reaches the client.
+        self.assertNotIn("topic_id", data)
+        self.assertNotIn("alternatives", data)
+
+    def test_does_not_touch_selection_or_deck(self):
+        topic = make_topic(self.course, generator_name="gcd")
+        self.client.get(f"/topics/{topic.id}/example/")
+        self.assertFalse(UserTopicSelection.objects.filter(user=self.user).exists())
+        self.assertFalse(DailyDeck.objects.filter(user=self.user).exists())
+
+    def test_topic_without_generator_is_404(self):
+        topic = make_topic(self.course, generator_name="no_such_generator")
+        res = self.client.get(f"/topics/{topic.id}/example/")
+        self.assertEqual(res.status_code, 404)
+
+    def test_unknown_topic_is_404(self):
+        res = self.client.get("/topics/999999/example/")
+        self.assertEqual(res.status_code, 404)
+
+    def test_requires_login(self):
+        topic = make_topic(self.course, generator_name="gcd")
+        res = Client().get(f"/topics/{topic.id}/example/")
+        self.assertIn(res.status_code, (401, 403))

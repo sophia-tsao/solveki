@@ -26,6 +26,7 @@ from .courses import (
     view_topics,
     view_course_topics,
     toggle_topic,
+    topic_example,
     set_course_topics_selected,
 )
 from .settings import settings_view, set_role
@@ -79,6 +80,7 @@ __all__ = [
     "view_topics",
     "view_course_topics",
     "toggle_topic",
+    "topic_example",
     "set_course_topics_selected",
     "settings_view",
     "set_role",

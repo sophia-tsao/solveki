@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useLayoutEffect } from 'react';
+import TopicExample from './TopicExample.jsx';
 import './CourseBar.css';
 
 function CourseBar(props) {
@@ -96,7 +97,9 @@ function CourseBar(props) {
               <ul>
                 {group.topics.map((topic) => (
                   <li key={topic.id}>
-                    <span className="topic-name">{topic.topic_name}</span>
+                    <span className="topic-name">
+                      <TopicExample topicId={topic.id} topicName={topic.topic_name} />
+                    </span>
                     {topic.assigned && (
                       <span className="topic-assigned">Assigned</span>
                     )}

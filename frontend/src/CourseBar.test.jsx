@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
+import { renderWithClient } from './test-utils.jsx';
 import userEvent from '@testing-library/user-event';
 import CourseBar from './CourseBar.jsx';
 
@@ -21,7 +22,7 @@ function setup(overrides = {}) {
     onCourseToggle: vi.fn(),
     ...overrides,
   };
-  render(<CourseBar {...props} />);
+  renderWithClient(<CourseBar {...props} />);
   return { props, user: userEvent.setup() };
 }
 

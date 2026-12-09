@@ -1,6 +1,7 @@
 import { useState, useMemo, useRef, useLayoutEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { apiFetch } from './auth.js';
+import TopicExample from './TopicExample.jsx';
 import './AssignmentTopicPicker.css';
 
 async function fetchCourses() {
@@ -68,7 +69,9 @@ function PickerCourse({ course, topics, isOpen, selectedCount, selected, onToggl
               <ul>
                 {group.topics.map((t) => (
                   <li key={t.id}>
-                    <span className="atp-topic-name">{t.topic_name}</span>
+                    <span className="atp-topic-name">
+                      <TopicExample topicId={t.id} topicName={t.topic_name} />
+                    </span>
                     <input
                       type="checkbox"
                       className="atp-topic-checkbox"
