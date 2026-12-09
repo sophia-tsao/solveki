@@ -172,8 +172,8 @@ class AccessEventAdmin(admin.ModelAdmin):
         return False
 
 
-# Days on which several correct answers came after leaving the page or opening
-# a browser side panel (see activity_signals). Read-only, and keyed by user id
+# Days on which several correct answers came after opening a browser side
+# panel (see activity_signals). Read-only, and keyed by user id
 # only: no names. Not a finding of cheating, just what teachers are told to
 # check in about.
 @admin.register(ActivityFlag)

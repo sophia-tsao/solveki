@@ -1,7 +1,7 @@
 """Tests for the unusual-activity signals and the teacher check-in notes.
 
-Covers classifying a card's page-focus measurements (a side-panel-like resize,
-long time away, and look-alikes that must not count), raising one
+Covers classifying a card's page-focus measurements (a side-panel-like resize
+counts; time away and look-alikes must not), raising one
 `ActivityFlag` per deck-day with `Settings.flag_count` bumped once, wiring
 through the deck advance, the teacher home's `check_in` item and the student
 page's notes, and that none of it reaches the student.
@@ -55,9 +55,11 @@ class ClassifyTests(TestCase):
         self.assertTrue(sig.is_unusual_card(panel, "correct_second"))
         self.assertFalse(sig.is_unusual_card(panel, "incorrect"))
 
-    def test_long_time_away_is_unusual(self):
-        self.assertTrue(sig.is_unusual_card(sig.parse_focus(focus(hidden_ms=6000, blur_ms=4000)), "correct_first"))
-        self.assertFalse(sig.is_unusual_card(sig.parse_focus(focus(hidden_ms=3000, blur_ms=2000)), "correct_first"))
+    def test_time_away_alone_is_not_unusual(self):
+        # Switching tabs or apps, however long, is not a panel opening.
+        away = sig.parse_focus(focus(hidden_ms=600_000, blur_ms=600_000, blurs=50))
+        self.assertFalse(sig.is_unusual_card(away, "correct_first"))
+        self.assertEqual(sig.card_signals(away, "correct_first")["unusual"], False)
 
     def test_garbage_reads_as_nothing(self):
         for raw in (None, "x", 5, [], {"hidden_ms": "lots", "blur_ms": True, "resizes": "no"}):
@@ -171,7 +173,7 @@ class TeacherCheckInTests(TestCase):
         item = next(i for i in data["needs_attention"] if i["type"] == "check_in")
         self.assertEqual((item["student_id"], item["name"], item["severity"]), (self.ada.id, "Ada", "info"))
         self.assertEqual(item["headline"], "Worth a check-in: Ada")
-        self.assertIn("4 of 6 answers were correct right after leaving the page", item["note"])
+        self.assertIn("4 of 6 answers were correct right after opening a browser side panel", item["note"])
         self.assertIn("not as proof", item["note"])
         for word in ("cheat", "suspicious", "flag"):
             self.assertNotIn(word, (item["headline"] + item["note"]).lower())

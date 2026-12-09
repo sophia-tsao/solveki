@@ -153,7 +153,7 @@ class AnswerRecord(models.Model):
     measurements over that same span (see `activity_signals`): time the page
     was hidden, time it was visible but unfocused, and how many times a
     browser side panel (e.g. Google Lens) appeared to open. `unusual` marks a
-    correct answer that came after leaving the page or opening a panel; it
+    correct answer that came after opening a panel; it
     feeds `ActivityFlag`. `assignment` is the deck's assignment (null for the
     review deck). All default to empty for cards answered before this existed,
     and db_default keeps the table insertable by code that predates them.
@@ -180,9 +180,9 @@ class AnswerRecord(models.Model):
 
 class ActivityFlag(models.Model):
     """A day on which several of a student's correct answers in one deck came
-    right after leaving the page or opening a browser side panel.
+    right after opening a browser side panel (e.g. Google Lens).
 
-    Not a finding of cheating: there are innocent reasons for both, and a
+    Not a finding of cheating: there are innocent reasons for opening one, and a
     second device leaves no trace at all. It only prompts the teacher to check
     in. One row per (user, date, deck), kept up to date as more cards are
     answered; creating one bumps `Settings.flag_count`. Raised by
@@ -313,7 +313,7 @@ class Settings(models.Model):
     # problem in its generator's own unit. See generators/_angles.py.
     angle_unit = models.CharField(max_length=10, blank=True, default="", db_default="")
     # How many `ActivityFlag`s the user has: days on which several correct
-    # answers came after leaving the page or opening a browser side panel. An
+    # answers came after opening a browser side panel. An
     # admin-only figure, read straight from the database next to the user id;
     # never sent to the student. See activity_signals.maybe_flag.
     flag_count = models.PositiveIntegerField(default=0, db_default=0, editable=False)
