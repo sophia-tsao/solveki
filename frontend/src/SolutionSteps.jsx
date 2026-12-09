@@ -13,6 +13,21 @@ function DisplayMath({ math }) {
   return <div className="solution-step-math" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
+// The numbered steps themselves, without the toggle. Also used by the topic
+// pickers' example popover (TopicExample), where the steps show straight away.
+export function SolutionStepsList({ steps }) {
+  return (
+    <ol className="solution-steps-list">
+      {steps.map((step, i) => (
+        <li key={i} className="solution-step">
+          <span className="solution-step-text">{renderMixedLatex(step.text)}</span>
+          {step.math && <DisplayMath math={step.math} />}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 // The worked solution shown on a card's incorrect face once both attempts are
 // used up. Collapsed behind a toggle so the answer and the Continue/Report
 // actions stay in view; renders nothing for problems without an explanation.
@@ -31,16 +46,7 @@ export default function SolutionSteps({ steps }) {
       >
         {open ? 'Hide step-by-step solution' : 'See step-by-step solution'}
       </button>
-      {open && (
-        <ol className="solution-steps-list">
-          {steps.map((step, i) => (
-            <li key={i} className="solution-step">
-              <span className="solution-step-text">{renderMixedLatex(step.text)}</span>
-              {step.math && <DisplayMath math={step.math} />}
-            </li>
-          ))}
-        </ol>
-      )}
+      {open && <SolutionStepsList steps={steps} />}
     </div>
   );
 }

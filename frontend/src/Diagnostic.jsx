@@ -34,13 +34,16 @@ async function fetchDiagnosticConfig() {
   return res.json();
 }
 
-const PROFILE_STEPS = 2;          // current course, current unit
-const CALIBRATION_PROBLEMS = 3;   // must match NUM_CALIBRATION_PROBLEMS on the backend
-const TOTAL_STEPS = PROFILE_STEPS + CALIBRATION_PROBLEMS; // the diagnostic is 5 questions
+const PROFILE_STEPS = 2;  // current course, current unit
+// Fallback problem budget until the config says otherwise; mirrors
+// NUM_CALIBRATION_PROBLEMS on the backend (2 + 43 = a 45-question diagnostic).
+const DEFAULT_CALIBRATION_PROBLEMS = 43;
 
 // One calibration problem: two attempts, then reveal the answer. Reports the
 // outcome ('correct_first' | 'correct_second' | 'incorrect') via onResolve, the
-// same vocabulary the deck uses for SM-2 grading. Grades with the same
+// same vocabulary the deck uses for SM-2 grading, or 'unfamiliar' when the
+// student says they haven't learned the topic yet (scored like a miss, but it
+// spares them guessing through material they've never seen). Grades with the same
 // equivalence rules as the deck (answerMatch.js mirrors backend
 // myapp/answers.py), against the solution or any of its `alternatives` (the
 // same answer with rounded numbers truncated instead). Keyed by the problem in
@@ -125,6 +128,9 @@ function CalibrationCard({ problem, solution, alternatives = [], choices = null,
           {wrong ? 'Try again' : 'Submit'}
         </button>
       </div>
+      <button className="diagnostic-btn diagnostic-btn-ghost diagnostic-skip" onClick={() => onResolve('unfamiliar')}>
+        I haven't learned this yet
+      </button>
     </div>
   );
 }
@@ -172,8 +178,16 @@ function Diagnostic({ onNavigate, userId }) {
   // in the config; the select value is a string, matching the JSON object keys.
   const unitsForCurrentCourse = config?.units_by_course?.[currentCourseId] ?? [];
 
+  // Total questions: the profile steps plus the problems actually served (a
+  // student with little material gets fewer), or the configured budget before
+  // the problems are fetched.
+  const calibrationCount = problems.length
+    || config?.num_calibration_problems
+    || DEFAULT_CALIBRATION_PROBLEMS;
+  const TOTAL_STEPS = PROFILE_STEPS + calibrationCount;
+
   // The progress bar only moves when the student advances to the next question:
-  // it reflects how many of the five questions are behind them.
+  // it reflects how many of the questions are behind them.
   let completedSteps;
   if (phase === 'profile') completedSteps = profileStep;
   else if (phase === 'calibrate' || phase === 'loading') completedSteps = PROFILE_STEPS + problemIndex;
@@ -287,10 +301,12 @@ function Diagnostic({ onNavigate, userId }) {
         </button>
       )}
       <div className="diagnostic-intro">
-        <h1 className="diagnostic-title">Quick diagnostic</h1>
+        <h1 className="diagnostic-title">Diagnostic</h1>
         <p className="diagnostic-subtitle">
-          Answer two quick questions and solve three problems. We'll pick the
-          right topics for you to review — no need to hunt through every course.
+          Answer two quick questions, then about {calibrationCount} problems from
+          this course and the ones before it. We'll find your strengths and weak
+          spots and pick the right topics for you to review. Skip anything you
+          haven't learned yet, and feel free to exit and resume later.
         </p>
       </div>
 
@@ -413,6 +429,18 @@ function Diagnostic({ onNavigate, userId }) {
                   <li key={name}>{name}: {count} topic{count === 1 ? '' : 's'}</li>
                 ))}
             </ul>
+          )}
+          {summary.focus_units?.length > 0 && (
+            <div className="diagnostic-focus">
+              <h3 className="diagnostic-focus-title">Areas to focus on</h3>
+              <ul className="diagnostic-summary-list">
+                {summary.focus_units.map((f) => (
+                  <li key={`${f.course_name}:${f.unit_name}`}>
+                    {f.unit_name} <span className="diagnostic-focus-course">({f.course_name})</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
           <div className="diagnostic-nav diagnostic-nav-center">
             <button className="diagnostic-btn diagnostic-btn-ghost" onClick={() => onNavigate('courses')}>

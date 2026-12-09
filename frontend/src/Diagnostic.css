@@ -264,3 +264,30 @@
 .diagnostic-summary-list li {
     padding: 2px 0;
 }
+
+/* "I haven't learned this yet" — a quiet secondary action under
+   the answer row, so skipping unfamiliar material never competes with Submit. */
+.diagnostic-skip {
+    align-self: center;
+    border-color: transparent;
+    color: #6b7280;
+    font-size: 13px;
+}
+
+/* Weak units surfaced on the results card. */
+.diagnostic-focus {
+    width: 100%;
+    border-top: 1px solid #eef2f7;
+    padding-top: 12px;
+}
+
+.diagnostic-focus-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #111827;
+    margin: 0 0 6px 0;
+}
+
+.diagnostic-focus-course {
+    color: #9ca3af;
+}

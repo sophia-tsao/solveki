@@ -827,18 +827,36 @@ checks the design constraints over simulated weeks.
 
 A new user faces 300-plus topics with no idea which to pick — a cold-start problem.
 The diagnostic (`backend/myapp/diagnostic_config.py` + `views/diagnostic.py`)
-solves it: a couple of profile questions (current course, unit reached) plus a
-handful of freshly generated calibration problems infer the user's level **per
-math category** (elementary, middle, algebra, geometry, statistics, precalculus,
-calculus), and that inference drives (a) which courses of each category to select
-and (b) how to seed each selected topic's SM-2 schedule so already-mastered
-material starts further out.
+solves it with about 45 questions: two profile questions (current course, unit
+reached) and up to 43 freshly generated calibration problems, one per topic. The
+problems come from three **sections**: the reached units of the current course
+(22), the prior-year course (15), and the course two years back as a foundations
+check (6). A section with too few topics passes its unused share to the others.
+Within a section the problems go round-robin across units, so every unit is
+probed once before any is probed twice. The run starts on the oldest material and
+ends on the current course. The student can answer "I haven't learned this yet"
+(outcome `unfamiliar`, scored like a miss).
 
-The split mirrors `srs.py`: `diagnostic_config.py` holds the category taxonomy
-and the pure level-inference/seeding rules (no Django, no HTTP), so they can be
-unit-tested in isolation; `views/diagnostic.py` resolves category course names to
-`Topic` rows, generates the calibration problems, and writes the resulting
-`UserTopicSelection` / `TopicReview`. The categories list course names verbatim
+Scoring is **per unit and per topic**, not one blended number. A tested topic is
+scored on its own answer. An untested topic inherits its unit's estimate. That
+estimate is the unit's answers shrunk toward the section's overall result, which
+is in turn shrunk toward the section's presumed default, so one answer can't
+swing a whole unit. Each estimate maps to an SM-2 seeding band per section:
+- Current unit: stays "new" unless the student aced that very topic.
+- Earlier reached units: "new" / "learning" / "familiar".
+- Prior-year course: "new" through "proficient". It is still presumed proficient
+  where untested, but is no longer assumed so blindly.
+- Foundation course: selected only where it looks weak.
+
+Probed units (outside the current unit) that average under 50% come back as
+`focus_units` and appear on the results card.
+
+The split mirrors `srs.py`: `diagnostic_config.py` holds the unit taxonomy and
+the pure planning/scoring/seeding rules (`plan_calibration`, `assess_section`,
+`band_for_score`; no Django, no HTTP), so they can be unit-tested in isolation;
+`views/diagnostic.py` resolves the sections to `Topic` rows, generates the
+calibration problems, and writes the resulting `UserTopicSelection` /
+`TopicReview`. The categories list course names verbatim
 from `seed_courses.CURRICULUM`, so the feature needs no schema change.
 
 ## Roles, classes, and assignments

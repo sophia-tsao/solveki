@@ -12,6 +12,7 @@ from fractions import Fraction
 from math import (acos, asin, atan, atan2, ceil, comb, cos, degrees, floor, gcd,
                   hypot, pi, radians, sin, sqrt, tan)
 
+from . import _accept as accept
 from ._angles import RADIANS, angle_tex, angle_unit, unit_word
 from ._registry import register
 from ._variants import with_variants
@@ -20,6 +21,8 @@ from ._steps import Steps, paren, tex_frac
 
 _ROUND_HINT = "Round your answer to the nearest thousandth."
 _ROUND_LEAD = "Rounded to the nearest thousandth, the answer is"
+# A unit-circle value may be typed exactly ("sqrt(2)/2") or rounded; see `_accept.exact`.
+_EXACT_OR_ROUND = "Give the exact value, or round it to the nearest thousandth."
 
 
 # Primitive Pythagorean triples (leg, leg, hypotenuse), used where an exact
@@ -1059,8 +1062,8 @@ def pc_unit_circle_point():
     x, y = cos(theta), sin(theta)
     problem = (
         f"Give the coordinates $(x, y)$ of the point on the unit circle at "
-        f"angle $\\theta = {_unit_circle_angle(num, den, unit)}$. Round each coordinate to "
-        f"the nearest thousandth if it is irrational. Format your answer as "
+        f"angle $\\theta = {_unit_circle_angle(num, den, unit)}$. Give each coordinate "
+        f"exactly, or rounded to the nearest thousandth. Format your answer as "
         f"(x, y)."
     )
     solution = f"({_num(x)}, {_num(y)})"
@@ -1086,7 +1089,7 @@ def pc_unit_circle_point():
         s.step("Round each irrational coordinate to the nearest thousandth.",
                rf"\approx ({_num(_s_float(cos_v))}, {_num(_s_float(sin_v))})")
     s.answer(solution)
-    return problem, solution, s.done()
+    return problem, solution, s.done(), accept.exact(_s_float(cos_v), _s_float(sin_v))
 
 
 @register
@@ -1100,11 +1103,12 @@ def pc_unit_circle_sin():
     num, den = random.choice(_UNIT_ANGLES)
     value = sin(num * pi / den)
     problem = (
-        f"Evaluate $\\sin\\left({_unit_circle_angle(num, den, unit)}\\right)$. Round your "
-        f"answer to the nearest thousandth if it is irrational."
+        f"Evaluate $\\sin\\left({_unit_circle_angle(num, den, unit)}\\right)$. "
+        f"{_EXACT_OR_ROUND}"
     )
     solution = f"${_num(value)}$"
-    return problem, solution, _unit_circle_steps("sin", num, den, solution, unit)
+    exact = accept.exact(_s_float(_exact_trig("sin", num * 180 // den)))
+    return problem, solution, _unit_circle_steps("sin", num, den, solution, unit), exact
 
 
 @register
@@ -1118,11 +1122,12 @@ def pc_unit_circle_cos():
     num, den = random.choice(_UNIT_ANGLES)
     value = cos(num * pi / den)
     problem = (
-        f"Evaluate $\\cos\\left({_unit_circle_angle(num, den, unit)}\\right)$. Round your "
-        f"answer to the nearest thousandth if it is irrational."
+        f"Evaluate $\\cos\\left({_unit_circle_angle(num, den, unit)}\\right)$. "
+        f"{_EXACT_OR_ROUND}"
     )
     solution = f"${_num(value)}$"
-    return problem, solution, _unit_circle_steps("cos", num, den, solution, unit)
+    exact = accept.exact(_s_float(_exact_trig("cos", num * 180 // den)))
+    return problem, solution, _unit_circle_steps("cos", num, den, solution, unit), exact
 
 
 @register
@@ -1137,11 +1142,12 @@ def pc_unit_circle_tan():
     num, den = random.choice(_TAN_ANGLES)
     value = tan(num * pi / den)
     problem = (
-        f"Evaluate $\\tan\\left({_unit_circle_angle(num, den, unit)}\\right)$. Round your "
-        f"answer to the nearest thousandth if it is irrational."
+        f"Evaluate $\\tan\\left({_unit_circle_angle(num, den, unit)}\\right)$. "
+        f"{_EXACT_OR_ROUND}"
     )
     solution = f"${_num(value)}$"
-    return problem, solution, _unit_circle_steps("tan", num, den, solution, unit)
+    exact = accept.exact(_s_float(_exact_trig("tan", num * 180 // den)))
+    return problem, solution, _unit_circle_steps("tan", num, den, solution, unit), exact
 
 
 # ----------------- quadratic-form trigonometric equation -----------------

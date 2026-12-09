@@ -10,6 +10,7 @@ from ..diagnostic_config import topic_order_key, unit_for_topic
 from .common import _require_auth
 from .deck import _mark_deck_stale, _client_today
 from .assignments import _assigned_topic_ids
+from .problems import _make_problem_for_topic
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +120,35 @@ def view_course_topics(request, courseID):
             "unit_name": unit["name"] if unit else None,
         })
     return JsonResponse({"topics": topics})
+
+
+@require_http_methods(["GET"])
+def topic_example(request, topicID):
+    """A sample problem for one topic, with its answer and worked steps.
+
+    Backs the topic pickers (the student's courses page and the teacher's
+    assignment builder), so a user can see what a topic's cards look like
+    before choosing it. The problem is freshly generated and never stored, so
+    unlike a deck card it's safe to send the solution with it.
+    """
+    auth = _require_auth(request)
+    if auth:
+        return auth
+    try:
+        topic = Topic.objects.get(id=topicID)
+    except Topic.DoesNotExist:
+        return JsonResponse({"error": "Topic not found"}, status=404)
+    made = _make_problem_for_topic(topic)
+    if made is None:
+        return JsonResponse({"error": "No example available for this topic"}, status=404)
+    example = {
+        "problem": made["problem"],
+        "solution": made["solution"].replace("$", "").strip(),
+        "steps": made["steps"],
+    }
+    if made.get("choices"):
+        example["choices"] = made["choices"]
+    return JsonResponse(example)
 
 
 @csrf_exempt
