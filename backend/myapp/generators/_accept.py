@@ -280,6 +280,23 @@ def linear(m, b, lhs="y", var="x"):
     return _unique(forms)
 
 
+def exact(*values):
+    """An irrational answer typed exactly: any expression equal to `values`.
+
+    For a card whose answer is rounded but whose exact value has a radical or
+    pi (``sqrt(2)/2``, ``(sqrt(3)/2, 1/2)``): the grader then accepts any
+    arithmetic expression for it, "1/sqrt(2)", "sqrt(2)/2", "√2/2", optionally
+    after the question ("sin(pi/4)=sqrt(2)/2"); see `myapp.answers`. Pass the
+    value(s) as floats, one per coordinate. Returns ``[]`` when every value
+    is rational, since those are already typed exactly as fractions.
+    """
+    values = [float(v) for v in values]
+    if all(abs(float(Fraction(v).limit_denominator(1000)) - v) < 1e-12 for v in values):
+        return []
+    body = ", ".join(repr(v + 0.0) for v in values)
+    return [f"exact:({body})" if len(values) > 1 else f"exact:{body}"]
+
+
 def pair(a, b, names=None):
     """An ordered pair ``(a, b)``; with `names` also ``a = 1, b = 2`` (either order)."""
     at, bt = _text(a), _text(b)

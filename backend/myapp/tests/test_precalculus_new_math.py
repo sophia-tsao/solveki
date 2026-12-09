@@ -118,6 +118,71 @@ class UnitCircleTrigTests(TestCase):
         self._check("pc_unit_circle_tan", math.tan)
 
 
+class UnitCircleExactAnswerTests(TestCase):
+    """An irrational unit-circle value may be typed exactly, in any equivalent form.
+
+    Grades the served card the way the deck does (solution plus alternatives),
+    so a regression anywhere from the generator to the grader shows up here.
+    """
+    # Exact spellings of each unit-circle magnitude a student might type.
+    FORMS = {
+        math.sqrt(2) / 2: ["sqrt(2)/2", "(sqrt2)/2", "1/sqrt(2)", "1/sqrt2"],
+        math.sqrt(3) / 2: ["sqrt(3)/2", "(sqrt3)/2", "√3/2"],
+        math.sqrt(3): ["sqrt(3)", "sqrt3"],
+        1 / math.sqrt(3): ["sqrt(3)/3", "1/sqrt(3)", "1/sqrt3"],
+        0.5: ["1/2"], 1.0: ["1"], 0.0: ["0"],
+    }
+
+    @staticmethod
+    def _accepted(card, typed):
+        from myapp.answers import answer_matches
+        return any(answer_matches(typed, s) for s in [card["solution"], *card["alternatives"]])
+
+    def _spellings(self, value):
+        for magnitude, forms in self.FORMS.items():
+            if abs(abs(value) - magnitude) < 1e-9:
+                return forms if value >= 0 else [f"-{f}" for f in forms]
+        raise AssertionError(f"unexpected unit-circle value {value}")
+
+    def test_exact_forms_are_accepted(self):
+        from myapp.models import Topic
+        from myapp.views.problems import _make_problem_for_topic
+        random.seed(0)
+        cases = [("pc_unit_circle_sin", "classic", math.sin), ("pc_unit_circle_cos", "classic", math.cos),
+                 ("pc_unit_circle_tan", "classic", math.tan), ("pc_unit_circle_point", "classic", None)]
+        exact_cards = 0
+        for name, variant, fn in cases:
+            topic = Topic(id=1, generator_name=name)
+            for unit in ("radians", "degrees"):
+                for _ in range(100):
+                    card = _make_problem_for_topic(topic, variant=variant, angle_unit=unit)
+                    exact = [a for a in card["alternatives"] if a.startswith("exact:")]
+                    if not exact:
+                        continue
+                    exact_cards += 1
+                    values = [float(v) for v in exact[0][len("exact:"):].strip("()").split(",")]
+                    for spellings in zip(*(self._spellings(v) for v in values)) if len(values) > 1 else (
+                            [f] for f in self._spellings(values[0])):
+                        typed = f"({', '.join(spellings)})" if len(values) > 1 else spellings[0]
+                        self.assertTrue(self._accepted(card, typed), f"{card['problem']!r}: {typed!r}")
+                        if len(values) == 1:
+                            self.assertTrue(self._accepted(card, f"{name[-3:]}(x) = {typed}"), typed)
+                    self.assertTrue(self._accepted(card, card["solution"]), card)
+                    if len(values) == 1:
+                        self.assertFalse(self._accepted(card, f"-({self._spellings(values[0])[0]})"), card)
+        self.assertGreater(exact_cards, 100)
+
+    def test_rational_values_have_no_exact_alternative(self):
+        from myapp.models import Topic
+        from myapp.views.problems import _make_problem_for_topic
+        random.seed(0)
+        topic = Topic(id=1, generator_name="pc_unit_circle_sin")
+        for _ in range(200):
+            card = _make_problem_for_topic(topic, variant="classic")
+            if "." not in card["solution"]:
+                self.assertFalse(any(a.startswith("exact:") for a in card["alternatives"]), card)
+
+
 class TrigQuadraticTests(TestCase):
     EQ = re.compile(r"Solve \$(?P<eq>.+?) = 0\$")
     SOL = re.compile(r"\$(?P<sols>[-\d,\s]*)\$")

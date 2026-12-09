@@ -4,6 +4,10 @@ import re
 
 logger = logging.getLogger(__name__)
 
+# Prefix of an accepted form that holds an exact value (`answers.EXACT`; not
+# imported, since `answers` loads the generators, see the note below).
+EXACT = "exact:"
+
 # NOTE: ``mathgenerator`` and the local ``..generators`` package are imported
 # lazily inside the functions below, not at module top level. Importing them
 # costs ~1s+, and — inflated by Cloud Run's throttled single vCPU during a cold
@@ -72,11 +76,15 @@ def _alternatives(solution, accepted, cuts):
     `accepted` is the generator's list of equivalent forms (rounded like the
     solution, `$` stripped); each form, and the solution, may also be typed
     with its rounded numbers truncated (see `_truncated_alternatives`).
-    Duplicates of the solution or of each other are dropped.
+    Duplicates of the solution or of each other are dropped. An ``exact:``
+    form (see `_accept.exact`) is kept as written: it holds the exact value at
+    full precision, which rounding would destroy.
     """
     seen = {_squash(solution)}
     out = []
     forms = [str(form).replace("$", "").strip() for form in accepted]
+    out += [f for f in forms if f.startswith(EXACT)]
+    forms = [f for f in forms if not f.startswith(EXACT)]
     for form in [solution, *(_round_decimals(f) for f in forms if f)]:
         for alt in ([] if form is solution else [form]) + _truncated_alternatives(form, cuts):
             key = _squash(alt)

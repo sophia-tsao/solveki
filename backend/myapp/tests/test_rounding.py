@@ -100,7 +100,9 @@ class ServedAlternativesTests(SimpleTestCase):
             for _ in range(self.SAMPLES):
                 with mock.patch.dict(LOCAL_GENERATORS, {name: capture}):
                     made = _make_problem_for_topic(_Topic(name))
-                bases = [made["solution"], *(_round_decimals(f) for f in declared)]
+                # An exact value (see `_accept.exact`) is kept unrounded on purpose.
+                bases = [made["solution"], *(f if f.startswith("exact:") else _round_decimals(f)
+                                             for f in declared)]
                 for alt in made["alternatives"]:
                     if alt == made["solution"] or not any(
                         alt == base or self._is_truncation(base, alt) for base in bases
