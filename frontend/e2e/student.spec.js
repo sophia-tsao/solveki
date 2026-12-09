@@ -65,10 +65,15 @@ test.describe('dashboard', () => {
     await page.getByRole('navigation').getByRole('button', { name: 'Dashboard' }).click();
     // Every selected topic is on the dashboard (some behind "Show N more"; a
     // topic can also show again under what's coming up).
-    for (const more of await page.locator('.deck-toggle').all()) await more.click();
-    for (const { topic_name: name } of topics) {
-      await expect(page.locator('.dash-card-name').getByText(name, { exact: true }).first()).toBeVisible();
-    }
+    // The dashboard loads (and can re-render) after the page shows, so expand
+    // whatever is collapsed and look again until every topic is there.
+    await expect(async () => {
+      for (const more of await page.getByRole('button', { name: /^Show \d+ more$/ }).all()) await more.click();
+      for (const { topic_name: name } of topics) {
+        await expect(page.locator('.dash-card-name').getByText(name, { exact: true }).first())
+          .toBeVisible({ timeout: 500 });
+      }
+    }).toPass();
     // One card of the day answered: partly practiced.
     await expect(page.locator('.cal-today')).toHaveAttribute('title', `${localDay()}: partial`);
   });

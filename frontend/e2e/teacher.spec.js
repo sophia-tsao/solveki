@@ -90,7 +90,9 @@ test.describe('teacher', () => {
     await page.getByLabel('Minimum cards').fill('2');
     await page.locator('.ab-class-row', { hasText: 'Period 2' }).getByRole('checkbox').check();
     await page.getByRole('button', { name: 'Save assignment' }).click();
-    await expect(page.getByRole('heading', { name: 'Assignments' })).toBeVisible();
+    // Back on the list, which refetches: it can show "No assignments yet" for
+    // a moment before the new one arrives.
+    await expect(page.getByRole('heading', { name: 'Assignments', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Addition practice', exact: true })).toBeVisible();
 
     // The student finds it under "To do", begins, and answers its cards.
