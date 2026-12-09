@@ -50,6 +50,28 @@ describe('ProficiencyTrend', () => {
     expect(row('Total')).toHaveTextContent('7');
   });
 
+  it('shows a bar’s counts on a tap too (touchscreens)', async () => {
+    const { container } = renderWithClient(<ProficiencyTrend title="Familiarity over time" />);
+    await screen.findByRole('img', { name: /Familiarity over time/ });
+    expect(container.querySelector('.ptrend-tooltip')).toBeNull();
+
+    const hits = container.querySelectorAll('.ptrend-hit');
+    fireEvent.click(hits[0]);
+    let tip = container.querySelector('.ptrend-tooltip');
+    expect(within(tip).getByText('Nov 4')).toBeInTheDocument();
+    const row = (label) => within(tip).getByText(label).parentElement;
+    expect(row('New')).toHaveTextContent('4');
+    expect(row('Learning')).toHaveTextContent('2');
+    expect(row('Total')).toHaveTextContent('6');
+
+    // Tapping another bar moves the tooltip to that day.
+    fireEvent.click(hits[1]);
+    tip = container.querySelector('.ptrend-tooltip');
+    expect(within(tip).getByText('Nov 5')).toBeInTheDocument();
+    expect(row('Familiar')).toHaveTextContent('3');
+    expect(row('Total')).toHaveTextContent('7');
+  });
+
   it('switches the time frame', async () => {
     renderWithClient(<ProficiencyTrend title="Familiarity over time" defaultDays={30} />);
     await screen.findByRole('img', { name: /Familiarity over time/ });

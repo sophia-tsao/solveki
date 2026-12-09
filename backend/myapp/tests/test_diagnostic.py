@@ -6,6 +6,7 @@ and write selections + SM-2 schedule.
 """
 import json
 import random
+from fractions import Fraction
 from unittest import mock
 
 from django.test import TestCase, SimpleTestCase, Client
@@ -27,6 +28,7 @@ from myapp.diagnostic_config import (
     topic_order_key,
     units_for_course,
 )
+from myapp.generators._format import num
 from myapp.management.commands.seed_courses import CURRICULUM
 from .factories import make_user, make_course, make_topic
 
@@ -598,3 +600,120 @@ class DiagnosticSubmitTests(TestCase):
         self.assertTrue(
             UserTopicSelection.objects.filter(user=self.user, topic=assigned).exists()
         )
+
+
+class DiagnosticStartRobustnessTests(TestCase):
+    """diagnostic_start survives a broken generator and ships every accepted form."""
+
+    def setUp(self):
+        self.client = Client()
+        self.user = make_user()
+        self.client.force_login(self.user)
+        self.courses = _build_courses()
+        self.body = {"current_course_id": self.courses["Grade 8"].id, "current_unit_key": "g8-u2"}
+
+    def _start(self):
+        return self.client.post(
+            "/diagnostic/start/", data=json.dumps(self.body), content_type="application/json"
+        )
+
+    @mock.patch("myapp.views.mathgenerator.diag_broken", create=True,
+                side_effect=ZeroDivisionError("generator bug"))
+    @mock.patch("myapp.views.mathgenerator.gcd", return_value=("$1+1=$", "$2$"))
+    def test_a_raising_generator_is_skipped_and_the_rest_served(self, _gcd, broken):
+        broken_topic = self.courses["Grade 7"].topics.get(topic_name="Simple Interest")
+        broken_topic.generator_name = "diag_broken"
+        broken_topic.save(update_fields=["generator_name"])
+        expected = {
+            t.id for c in self.courses.values() for t in c.topics.all()
+            if c.course_name != "Grade 8" or t.topic_name in learned_unit_topic_names("Grade 8", "g8-u2")
+        } - {broken_topic.id}
+
+        with self.assertLogs("myapp.views.diagnostic", level="ERROR"):
+            response = self._start()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(broken.called, "the broken generator was never asked")
+        ids = [p["topic_id"] for p in response.json()["problems"]]
+        self.assertEqual(sorted(ids), sorted(expected))
+
+    @mock.patch("myapp.views.mathgenerator.gcd",
+                side_effect=lambda: ("$8/3$", f"${num(Fraction(8, 3))}$"))
+    def test_ships_truncation_alternatives(self, _gcd):
+        # Grading is client-side, so the truncated form must travel with the
+        # problem or "2.666" for 8/3 would be marked wrong in the diagnostic.
+        problems = self._start().json()["problems"]
+        self.assertTrue(problems)
+        for p in problems:
+            self.assertEqual(p["solution"], "2.667")
+            self.assertIn("2.666", p["alternatives"])
+
+
+class DiagnosticFocusUnitTests(TestCase):
+    """Which probed units come back as focus areas, and in what order."""
+
+    def setUp(self):
+        self.client = Client()
+        self.user = make_user()
+        self.client.force_login(self.user)
+        self.courses = _build_courses()
+
+    def _focus(self, outcomes):
+        tids = {t.topic_name: t.id for c in self.courses.values() for t in c.topics.all()}
+        data = self.client.post(
+            "/diagnostic/submit/",
+            data=json.dumps({
+                "current_course_id": self.courses["Grade 8"].id,
+                "current_unit_key": "g8-u2",
+                "results": [{"topic_id": tids[n], "outcome": o} for n, o in outcomes],
+            }),
+            content_type="application/json",
+        ).json()
+        return [(f["course_name"], f["unit_name"], f["correct"], f["asked"]) for f in data["focus_units"]]
+
+    def test_weakest_unit_listed_first(self):
+        # Grade 8 unit 1 averages 0.25; Grade 7's percent unit 0.0. Course order
+        # alone would put Grade 8 first; the weaker unit must lead.
+        focus = self._focus([
+            ("Square Root", "correct_second"), ("Cube Root", "incorrect"),
+            ("Simple Interest", "incorrect"),
+        ])
+        self.assertEqual(focus, [
+            ("Grade 7", "Percent Applications", 0.0, 1),
+            ("Grade 8", "Real Numbers, Exponents & Scientific Notation", 0.5, 2),
+        ])
+
+    def test_cutoff_is_strict_half_is_not_a_focus_unit(self):
+        self.assertEqual(self._focus([("Square Root", "correct_second")]), [])
+
+    def test_zero_is_a_focus_unit(self):
+        self.assertEqual(
+            self._focus([("Square Root", "incorrect")]),
+            [("Grade 8", "Real Numbers, Exponents & Scientific Notation", 0.0, 1)],
+        )
+
+
+# Every diagnostic unit key that has ever shipped, frozen on 2026-12-08. A
+# browser tab opened before a deploy sends back the `current_unit_key` it was
+# given, and an unknown key silently counts the whole course as learned (see
+# test_unknown_unit_treats_the_whole_course_as_learned). Add new keys freely;
+# never edit or remove one from this list.
+_SHIPPED_UNIT_KEYS = [
+    "g1-u1", "g1-u2", "g2-u1", "g2-u2", "g2-u3",
+    "g3-u1", "g3-u2", "g3-u3", "g3-u4", "g4-u1", "g4-u2", "g4-u3", "g4-u4",
+    "g5-u1", "g5-u2", "g5-u3", "g5-u4", "g6-u1", "g6-u2", "g6-u3", "g6-u4", "g6-u5",
+    "g7-u1", "g7-u2", "g7-u3", "g7-u4", "g7-u5", "g8-u1", "g8-u2", "g8-u3", "g8-u4",
+    "alg1-u1", "alg1-u2", "alg1-u3", "alg1-u4", "alg1-u5",
+    "geo-u1", "geo-u2", "geo-u3", "geo-u4", "geo-u5",
+    "alg2-u1", "alg2-u2", "alg2-u3", "alg2-u4", "alg2-u5", "alg2-u6",
+    "stat-u1", "stat-u2", "stat-u3", "stat-u4",
+    "precalc-u1", "precalc-u2", "precalc-u3", "precalc-u4", "precalc-u5",
+    "precalc-u6", "precalc-u7", "precalc-u8", "precalc-u9",
+    "calc-u1", "calc-u2", "calc-u3", "calc-u4", "calc-u5", "calc-u6", "calc-u8", "calc-u9",
+]
+
+
+class UnitKeyStabilityTests(SimpleTestCase):
+    def test_shipped_unit_keys_still_exist(self):
+        current = {u["key"] for units in COURSE_UNITS.values() for u in units}
+        self.assertEqual(sorted(set(_SHIPPED_UNIT_KEYS) - current), [])

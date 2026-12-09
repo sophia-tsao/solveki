@@ -167,7 +167,9 @@ function ProficiencyTrend({
               );
             })}
 
-            {/* Hit targets: each bar's whole slot, taller than the bar itself. */}
+            {/* Hit targets: each bar's whole slot, taller than the bar itself.
+                Hover shows its tooltip; so does a tap, for touchscreens
+                (which may not fire mouseenter). */}
             {bars.map((d, i) => (
               <rect
                 key={d.date}
@@ -177,6 +179,7 @@ function ProficiencyTrend({
                 height={PLOT_H}
                 className="ptrend-hit"
                 onMouseEnter={() => setHover(i)}
+                onClick={() => setHover(i)}
               />
             ))}
           </svg>

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { render } from '@testing-library/react';
 import { renderWithClient } from './test-utils.jsx';
 
 // Script the network layer; the trend chart has its own fetch and is irrelevant here.
@@ -14,6 +15,7 @@ import AssignmentDetail from './AssignmentDetail.jsx';
 import ClassDetail from './ClassDetail.jsx';
 import StudentDetail from './StudentDetail.jsx';
 import TeacherOverview from './TeacherOverview.jsx';
+import { TopicBandChart } from './AssignmentCharts.jsx';
 
 function json(payload) {
   return { ok: true, status: 200, json: async () => payload };
@@ -176,6 +178,47 @@ describe('AssignmentDetail', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Ben' }));
     expect(onOpenStudent).toHaveBeenCalledWith(2, 1);
+  });
+});
+
+describe('TopicBandChart', () => {
+  const FRACTIONS = { topic_id: 1, topic_name: 'Fractions', proficiency: BANDS_MIXED };
+  const DECIMALS = { topic_id: 2, topic_name: 'Decimals', proficiency: { new: 4, learning: 0, familiar: 0, proficient: 0 } };
+  const PERCENTS = { topic_id: 3, topic_name: 'Percents', proficiency: { new: 0, learning: 3, familiar: 0, proficient: 0 } };
+
+  it('falls back to the first topic when the class filter drops the picked one', () => {
+    const { rerender } = render(<TopicBandChart topics={[FRACTIONS, DECIMALS]} />);
+    fireEvent.change(screen.getByLabelText('Topic'), { target: { value: '2' } });
+    expect(screen.getByRole('img', { name: 'Decimals, New: 4 students' })).toBeInTheDocument();
+
+    // The filtered class never had Decimals.
+    rerender(<TopicBandChart topics={[PERCENTS, FRACTIONS]} />);
+    expect(screen.getByLabelText('Topic')).toHaveValue('3');
+    expect(screen.getByRole('img', { name: 'Percents, Learning: 3 students' })).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /^Decimals/ })).not.toBeInTheDocument();
+  });
+
+  it('shows the first topic of the filtered class on the assignment page', async () => {
+    const results = (topics) => json({
+      assignment: {
+        title: 'HW 1', deck_size: 10,
+        classes: [{ class_id: 1, class_name: 'Period 1' }, { class_id: 2, class_name: 'Period 2' }],
+      },
+      topics, struggled: [], students: [],
+    });
+    apiFetch.mockImplementation((url) => Promise.resolve(
+      url.includes('class=2') ? results([PERCENTS, FRACTIONS]) : results([FRACTIONS, DECIMALS]),
+    ));
+    renderWithClient(<AssignmentDetail assignmentId={7} onOpenStudent={() => {}} />);
+
+    fireEvent.click(await screen.findByRole('tab', { name: /Topics/ }));
+    fireEvent.change(screen.getByLabelText('Topic'), { target: { value: '2' } });
+    expect(screen.getByRole('img', { name: 'Decimals, New: 4 students' })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Class'), { target: { value: '2' } });
+    expect(await screen.findByRole('img', { name: 'Percents, Learning: 3 students' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Topic')).toHaveValue('3');
+    expect(screen.queryByRole('img', { name: /^Decimals/ })).not.toBeInTheDocument();
   });
 });
 

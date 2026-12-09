@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import { renderWithClient } from './test-utils.jsx';
 
@@ -166,6 +167,39 @@ describe('MathProblem — day rollover', () => {
     // Give any erroneous fetch a chance to fire before asserting it didn't.
     await Promise.resolve();
     expect(apiFetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('MathProblem — leaving and coming back', () => {
+  it("doesn't flash the previous card from cache while the deck reloads", async () => {
+    // One client for both visits, as in the app (same settings as test-utils).
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, refetchOnWindowFocus: false, gcTime: Infinity },
+        mutations: { retry: false },
+      },
+    });
+    const page = () => <QueryClientProvider client={client}><MathProblem /></QueryClientProvider>;
+    let finishReload;
+    apiFetch
+      .mockResolvedValueOnce(deckResponse({ ...ACTIVE_DECK, problem: 'Old card question' }))
+      .mockReturnValueOnce(new Promise((resolve) => { finishReload = resolve; }));
+
+    const first = render(page());
+    expect(await screen.findByText('Old card question')).toBeInTheDocument();
+    first.unmount();
+    // The student is away for a moment: one macrotask, after the garbage
+    // collection React Query schedules (setTimeout(gcTime)) on unmount.
+    await act(() => new Promise((resolve) => { setTimeout(resolve, 0); }));
+
+    render(page());
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText('Old card question')).not.toBeInTheDocument();
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+
+    finishReload(deckResponse({ ...ACTIVE_DECK, problem: 'New card question', current_number: 2 }));
+    expect(await screen.findByText('New card question')).toBeInTheDocument();
+    expect(screen.queryByText('Old card question')).not.toBeInTheDocument();
   });
 });
 
@@ -576,6 +610,39 @@ describe('MathProblem — page focus on card', () => {
       }), { timeout: 2500 });
     } finally {
       clock.mockRestore();
+    }
+  });
+
+  it('stops measuring at the final answer: nothing during the dwell counts', async () => {
+    resizePage(SHAPE);
+    vi.useFakeTimers();
+    try {
+      apiFetch
+        .mockResolvedValueOnce(deckResponse(ACTIVE_DECK))
+        .mockResolvedValueOnce(CHECK_CORRECT)
+        .mockResolvedValueOnce(deckResponse({ ...ACTIVE_DECK, current_number: 2 }));
+      renderWithClient(<MathProblem />);
+      await vi.waitFor(() => expect(screen.getByRole('textbox')).toBeInTheDocument());
+
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: '4' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+      await vi.waitFor(() => expect(checkBodies()).toHaveLength(1));
+      await vi.advanceTimersByTimeAsync(0); // let the verdict land
+      expect(advanceBody()).toBeUndefined();
+
+      // On the "Correct!" back face, before the advance is sent, the student
+      // switches away and the page narrows (a side panel opening), and the
+      // resize has time to settle.
+      window.dispatchEvent(new Event('blur'));
+      resizePage({ ...SHAPE, innerWidth: 924, innerHeight: 1289 });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(advanceBody()).toBeUndefined();
+
+      await vi.advanceTimersByTimeAsync(1000); // the advance fires
+      await vi.waitFor(() => expect(advanceBody()?.from_number).toBe(1));
+      expect(advanceBody().focus).toEqual({ hidden_ms: 0, blur_ms: 0, blurs: 0, resizes: [] });
+    } finally {
+      vi.useRealTimers();
     }
   });
 

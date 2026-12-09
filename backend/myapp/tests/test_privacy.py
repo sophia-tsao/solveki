@@ -268,3 +268,44 @@ class PrivateAdminTests(TestCase):
         res = self.client.post(f"/admin/myapp/accessevent/{event.id}/delete/", {"post": "yes"})
         self.assertEqual(res.status_code, 403)
         self.assertTrue(AccessEvent.objects.filter(id=event.id).exists())
+
+
+class SeedDemoLookupTests(TestCase):
+    """seed_demo_sm2 finds a demo account whose email was blanked by the privacy
+    change, through the keyed `email_lookup` hash, and never picks an admin."""
+
+    EMAIL = "demo.student@example.com"
+
+    def setUp(self):
+        from .factories import make_course, make_topic
+
+        course = make_course(course_name="Grade 5", grade_level=5)
+        for i in range(34):
+            make_topic(course, topic_name=f"Demo topic {i}")
+        lookup = privacy.email_lookup_key(self.EMAIL)
+        # An admin sharing the email (lower id) must be skipped.
+        self.admin = make_user(email="", is_staff=True)
+        Settings.objects.update_or_create(user=self.admin, defaults={"email_lookup": lookup})
+        self.student = make_user(email="")
+        Settings.objects.update_or_create(user=self.student, defaults={"email_lookup": lookup})
+
+    def test_seeds_the_account_found_by_email_lookup(self):
+        from myapp.management.commands import seed_demo_sm2
+        from myapp.models import DailyPractice, TopicReview, UserTopicSelection
+
+        out = StringIO()
+        with mock.patch.object(seed_demo_sm2, "DEMO_ACCOUNTS",
+                               [(self.EMAIL, "test", {5: 34})]):
+            call_command("seed_demo_sm2", "--today", "2026-08-18", stdout=out)
+
+        self.assertEqual(UserTopicSelection.objects.filter(user=self.student).count(), 34)
+        self.assertEqual(TopicReview.objects.filter(user=self.student).count(), 34)
+        self.assertTrue(DailyPractice.objects.filter(user=self.student).exists())
+        self.assertFalse(UserTopicSelection.objects.filter(user=self.admin).exists())
+        self.assertIn(f"(id {self.student.id})", out.getvalue())
+
+    def test_unknown_email_is_an_error(self):
+        with mock.patch("myapp.management.commands.seed_demo_sm2.DEMO_ACCOUNTS",
+                        [("nobody@example.com", "test", {5: 34})]):
+            with self.assertRaises(CommandError):
+                call_command("seed_demo_sm2", stdout=StringIO())

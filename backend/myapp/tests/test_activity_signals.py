@@ -200,3 +200,87 @@ class AdminTests(TestCase):
         self.assertIn("flag_count", admin.list_display)
         self.assertIn(ActivityFlag, site._registry)
         self.assertNotIn("user", site._registry[ActivityFlag].list_display)
+
+
+class PanelDelayBoundaryTests(TestCase):
+    """PANEL_MAX_DELAY_MS is inclusive: 4000 ms after the blur counts, 4001 doesn't."""
+
+    def opens(self, after_blur_ms):
+        resize = {**LENS, "after_blur_ms": after_blur_ms}
+        return sig.count_panel_opens(sig.parse_focus(focus(resizes=[resize])))
+
+    def test_boundary(self):
+        self.assertEqual(sig.PANEL_MAX_DELAY_MS, 4000)
+        self.assertEqual(self.opens(4000), 1)
+        self.assertEqual(self.opens(4000.5), 0)
+        self.assertEqual(self.opens(4001), 0)
+        self.assertEqual(self.opens(0), 1)
+
+
+class ActivityFlagUniquenessTests(TestCase):
+    """One flag per (user, date, deck), the review deck (assignment NULL) included."""
+
+    def setUp(self):
+        self.user = make_user()
+        self.topic = make_topic(make_course())
+
+    def test_second_review_deck_flag_for_a_day_is_rejected(self):
+        # A plain unique constraint lets NULLs repeat; nulls_distinct=False
+        # (Postgres 15+) makes the review deck's NULL assignment collide too.
+        from django.db import IntegrityError, transaction
+
+        ActivityFlag.objects.create(user=self.user, date=TODAY, assignment=None,
+                                    unusual_cards=3, graded_cards=3)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ActivityFlag.objects.create(user=self.user, date=TODAY, assignment=None,
+                                        unusual_cards=3, graded_cards=3)
+        self.assertEqual(ActivityFlag.objects.count(), 1)
+
+    def _rival_already_flagged(self):
+        """Another advance's request created today's flag and bumped the count."""
+        for _ in range(4):
+            record(self.user, unusual=True, topic=self.topic)
+        rival = ActivityFlag.objects.create(user=self.user, date=TODAY, assignment=None,
+                                            unusual_cards=3, graded_cards=3)
+        Settings.load(self.user)
+        Settings.objects.filter(user=self.user).update(flag_count=1)
+        return rival
+
+    def test_lost_create_race_does_not_double_count(self):
+        # This request's lookup ran before the rival committed, so its INSERT
+        # hits the unique constraint (a real IntegrityError) and must reuse the
+        # rival's flag without bumping flag_count again.
+        from django.db.models.query import QuerySet
+
+        rival = self._rival_already_flagged()
+        real_get = QuerySet.get
+        stale = []
+
+        def stale_get(qs, *args, **kwargs):
+            if qs.model is ActivityFlag and not stale:
+                stale.append(True)
+                raise ActivityFlag.DoesNotExist
+            return real_get(qs, *args, **kwargs)
+
+        with mock.patch.object(QuerySet, "get", autospec=True, side_effect=stale_get):
+            flag = sig.maybe_flag(self.user, TODAY, None)
+
+        self.assertEqual(stale, [True], "race was not simulated")
+        self.assertEqual(flag.id, rival.id)
+        self.assertEqual((flag.unusual_cards, flag.graded_cards), (4, 4))
+        self.assertEqual(ActivityFlag.objects.count(), 1)
+        self.assertEqual(Settings.load(self.user).flag_count, 1)
+
+    def test_integrity_error_from_get_or_create_is_absorbed(self):
+        # The outer `except IntegrityError` in maybe_flag: the create raises
+        # straight out of get_or_create.
+        from django.db import IntegrityError
+
+        rival = self._rival_already_flagged()
+        with mock.patch.object(ActivityFlag.objects, "get_or_create",
+                               side_effect=IntegrityError("duplicate key")):
+            flag = sig.maybe_flag(self.user, TODAY, None)
+
+        self.assertEqual(flag.id, rival.id)
+        self.assertEqual((flag.unusual_cards, flag.graded_cards), (4, 4))
+        self.assertEqual(Settings.load(self.user).flag_count, 1)

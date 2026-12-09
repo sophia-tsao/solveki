@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import MathProblemResponse from './MathProblemResponse.jsx';
 
@@ -29,6 +29,11 @@ async function setup(verdict = true) {
   const { container } = render(<MathProblemResponse resetKey="1" onSubmit={onSubmit} />);
   await screen.findByRole('toolbar', { name: 'Math symbols' });
   const field = container.querySelector('math-field');
+  // The toolbar appears on the render after MathLive loads, but the field's
+  // input/keydown listeners are attached in a passive effect that can run a
+  // tick later. Wait for that effect (it sets smartFence) so a typed value or
+  // an Enter is never dispatched before anything is listening.
+  await waitFor(() => expect(field.smartFence).toBe(true));
   return { onSubmit, field, user: userEvent.setup() };
 }
 

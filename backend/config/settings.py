@@ -220,13 +220,21 @@ STORAGES = {
 # Frontend origins allowed to call the API with credentials. Locally this is
 # the Vite dev server; in production add your Vercel URL via CORS_ALLOWED_ORIGINS
 # (comma-separated), e.g. https://solveki.vercel.app
-CORS_ALLOWED_ORIGINS = [
-    origin.strip()
-    for origin in os.environ.get(
-        'CORS_ALLOWED_ORIGINS', 'http://localhost:5173'
-    ).split(',')
-    if origin.strip()
-]
+def _parse_origins(value):
+    """Split a comma-separated origins env var into a clean list.
+
+    An origin never has a path, so trailing slashes are dropped: a value
+    pasted as "https://solveki.vercel.app/" would otherwise fail
+    django-cors-headers' check corsheaders.E014, and system checks run before
+    every management command (and never match a browser's Origin header).
+    """
+    origins = (origin.strip().rstrip('/') for origin in value.split(','))
+    return [origin for origin in origins if origin]
+
+
+CORS_ALLOWED_ORIGINS = _parse_origins(
+    os.environ.get('CORS_ALLOWED_ORIGINS', 'http://localhost:5173')
+)
 
 # The SPA sends the session cookie cross-origin, so credentials must be allowed.
 CORS_ALLOW_CREDENTIALS = True
@@ -252,11 +260,7 @@ else:
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
 # Trust the Vercel + Cloud Run origins for CSRF (Django 4+ requires scheme).
-CSRF_TRUSTED_ORIGINS = [
-    origin.strip()
-    for origin in os.environ.get('CSRF_TRUSTED_ORIGINS', '').split(',')
-    if origin.strip()
-]
+CSRF_TRUSTED_ORIGINS = _parse_origins(os.environ.get('CSRF_TRUSTED_ORIGINS', ''))
 
 # Google OAuth client ID (from Google Cloud Console). Loaded from .env or env.
 GOOGLE_OAUTH_CLIENT_ID = os.environ.get('GOOGLE_OAUTH_CLIENT_ID', '')

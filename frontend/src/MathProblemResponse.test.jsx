@@ -31,6 +31,25 @@ describe('MathProblemResponse', () => {
     expect(onSubmit).toHaveBeenCalledWith('42');
   });
 
+  it('puts focus back in the answer box after a wrong answer', async () => {
+    const { user } = setup(false);
+    const input = screen.getByRole('textbox');
+    await user.type(input, '7');
+    await user.click(screen.getByRole('button'));
+    expect(await screen.findByRole('button', { name: 'Incorrect!' })).toBeInTheDocument();
+    expect(input).toHaveFocus();
+  });
+
+  it('puts focus back in the dropdown after a wrong pick', async () => {
+    render(<MathProblemResponse resetKey="1" onSubmit={vi.fn(async () => false)} choices={['yes', 'no']} />);
+    const user = userEvent.setup();
+    const select = screen.getByRole('combobox', { name: 'Your answer' });
+    await user.selectOptions(select, 'no');
+    await user.click(screen.getByRole('button'));
+    expect(await screen.findByRole('button', { name: 'Incorrect!' })).toBeInTheDocument();
+    expect(select).toHaveFocus();
+  });
+
   it('clears the input after a verdict', async () => {
     const { user } = setup(false);
     const input = screen.getByRole('textbox');

@@ -199,6 +199,56 @@ describe('Diagnostic', () => {
     expect(apiFetch.mock.calls.some(([u]) => u === '/diagnostic/start/')).toBe(false);
   });
 
+  it('finishes a run saved by the old 3-problem diagnostic', async () => {
+    mockHappyPath();
+    // The snapshot shape written before the diagnostic grew to ~45 questions:
+    // three problems with no `alternatives` or `choices`, two already answered.
+    localStorage.setItem(`solveki-diagnostic:${USER_ID}`, JSON.stringify({
+      status: 'in_progress',
+      snapshot: {
+        phase: 'calibrate',
+        profileStep: 1,
+        currentCourseId: '1',
+        currentUnitKey: 'g8-u2',
+        problems: [
+          { topic_id: 10, problem: '$1+1=$', solution: '2' },
+          { topic_id: 11, problem: '$2+2=$', solution: '4' },
+          { topic_id: 12, problem: '$3+3=$', solution: '6' },
+        ],
+        problemIndex: 2,
+        results: [
+          { topic_id: 10, outcome: 'correct_first' },
+          { topic_id: 11, outcome: 'incorrect' },
+        ],
+      },
+    }));
+    const user = userEvent.setup();
+    renderWithClient(<Diagnostic onNavigate={vi.fn()} userId={USER_ID} />);
+
+    // Back on the third problem, with the bar sized to the 3 saved problems.
+    await screen.findByLabelText('Your answer');
+    expect(document.querySelector('.diagnostic-problem annotation')).toHaveTextContent('3+3=');
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuemax', '5');
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '4');
+
+    await user.type(screen.getByLabelText('Your answer'), '6');
+    await user.click(screen.getByRole('button', { name: 'Submit' }));
+
+    await screen.findByText("You're all set!");
+    expect(screen.getByText(/We selected/)).toHaveTextContent('We selected 6 topics');
+    expect(apiFetch.mock.calls.some(([u]) => u === '/diagnostic/start/')).toBe(false);
+    expect(submitBody()).toEqual({
+      current_course_id: 1,
+      current_unit_key: 'g8-u2',
+      results: [
+        { topic_id: 10, outcome: 'correct_first' },
+        { topic_id: 11, outcome: 'incorrect' },
+        { topic_id: 12, outcome: 'correct_first' },
+      ],
+    });
+    expect(readDiagnostic(USER_ID)?.status).toBe('completed');
+  });
+
   it('advances the progress bar only when moving to the next question', async () => {
     mockHappyPath();
     const user = userEvent.setup();

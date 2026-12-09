@@ -163,3 +163,102 @@ class SettingsDeckResizeTests(TestCase):
         deck = DailyDeck.objects.get(user=self.user)
         self.assertEqual(len(deck.problems), 15)  # never regenerated
         self.assertEqual(self.client.get("/deck/").json()["total"], 15)
+
+
+# --- config/settings.py boot-time parsing and guards ----------------------
+#
+# These evaluate config/settings.py in a fresh interpreter with a controlled
+# environment, so the module-level parsing and the "refuse to boot" guards run
+# exactly as they do on Cloud Run. Every relevant variable is set explicitly
+# (empty string = unset): _load_dotenv uses setdefault, so a developer's
+# backend/.env can't fill in a variable the test means to leave out.
+import os  # noqa: E402
+import subprocess  # noqa: E402
+import sys  # noqa: E402
+
+from django.conf import settings as django_settings  # noqa: E402
+from django.test import SimpleTestCase, override_settings  # noqa: E402
+
+_SETTINGS_VARS = (
+    "DEBUG", "SECRET_KEY", "IDENTITY_PEPPER", "NAME_KMS_KEY",
+    "CORS_ALLOWED_ORIGINS", "CSRF_TRUSTED_ORIGINS",
+)
+
+
+def _run_settings(code, **env_vars):
+    env = {k: v for k, v in os.environ.items() if k != "DJANGO_SETTINGS_MODULE"}
+    for name in _SETTINGS_VARS:
+        env[name] = ""
+    env.update(env_vars)
+    return subprocess.run(
+        [sys.executable, "-c", "import config.settings as s\n" + code],
+        cwd=str(django_settings.BASE_DIR), env=env,
+        capture_output=True, text=True, timeout=120,
+    )
+
+
+_PROD_OK = {
+    "DEBUG": "0",
+    "SECRET_KEY": "test-secret-key",
+    "IDENTITY_PEPPER": "test-pepper",
+    # Not validated at boot; privacy.py only hands it to Cloud KMS on first use.
+    "NAME_KMS_KEY": "projects/p/locations/global/keyRings/r/cryptoKeys/k",
+}
+
+
+class CorsOriginsParsingTests(SimpleTestCase):
+    """A trailing slash in CORS_ALLOWED_ORIGINS must not break the app.
+
+    django-cors-headers rejects "https://host/" (corsheaders.E014), and system
+    checks run before every management command, so one stray slash in the
+    Cloud Run env var broke migrate, the seeders and the server itself.
+    """
+
+    def _origins(self, value):
+        result = _run_settings(
+            "import json; print(json.dumps([s.CORS_ALLOWED_ORIGINS, s.CSRF_TRUSTED_ORIGINS]))",
+            DEBUG="1", CORS_ALLOWED_ORIGINS=value, CSRF_TRUSTED_ORIGINS=value,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout.strip().splitlines()[-1])
+
+    def test_trailing_slash_is_stripped(self):
+        cors, csrf = self._origins(" https://solveki.vercel.app/ ,http://localhost:5173//,")
+        expected = ["https://solveki.vercel.app", "http://localhost:5173"]
+        self.assertEqual(cors, expected)
+        self.assertEqual(csrf, expected)
+
+    def test_parsed_origins_pass_corsheaders_checks(self):
+        from corsheaders.checks import check_settings
+
+        cors, _ = self._origins("https://solveki.vercel.app/")
+        with override_settings(CORS_ALLOWED_ORIGINS=cors):
+            errors = check_settings()
+        self.assertEqual([e.id for e in errors], [])
+
+
+class ProductionSecretsRequiredTests(SimpleTestCase):
+    """With DEBUG off, settings refuse to boot without the privacy secrets."""
+
+    def _assert_refuses(self, missing):
+        env = dict(_PROD_OK, **{missing: ""})
+        result = _run_settings("print('booted')", **env)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("ImproperlyConfigured", result.stderr)
+        self.assertIn(f"{missing} must be set", result.stderr)
+
+    def test_missing_identity_pepper_refuses_to_boot(self):
+        self._assert_refuses("IDENTITY_PEPPER")
+
+    def test_missing_name_kms_key_refuses_to_boot(self):
+        self._assert_refuses("NAME_KMS_KEY")
+
+    def test_missing_secret_key_refuses_to_boot(self):
+        self._assert_refuses("SECRET_KEY")
+
+    def test_boots_when_all_are_set(self):
+        result = _run_settings(
+            "print(s.DEBUG, s.IDENTITY_PEPPER, s.ALLOW_DEV_NAME_KEY)", **_PROD_OK
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip().splitlines()[-1], "False test-pepper False")
