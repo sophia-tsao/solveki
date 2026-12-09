@@ -107,23 +107,3 @@
   margin: 0;
   color: var(--ink-3);
 }
-
-.topic-example-another {
-  margin-top: 10px;
-  padding: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--brand);
-  background: none;
-  border: none;
-  cursor: pointer;
-}
-
-.topic-example-another:hover:not(:disabled) {
-  text-decoration: underline;
-}
-
-.topic-example-another:disabled {
-  color: var(--ink-4);
-  cursor: default;
-}

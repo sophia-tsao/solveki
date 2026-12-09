@@ -48,7 +48,7 @@ function placePopover(trigger, popover) {
  * shows the example; clicking pins it open until the user clicks elsewhere or
  * presses Escape. Shared by the student's courses page (CourseBar) and the
  * teacher's assignment builder (AssignmentTopicPicker). The example is fetched
- * on first open and cached for the session; "Another example" draws a new one.
+ * on first open and cached for the session.
  *
  * The popover is portalled to <body>: both pickers collapse their topic lists
  * with `overflow: hidden`, which would otherwise clip it.
@@ -62,7 +62,7 @@ export default function TopicExample({ topicId, topicName }) {
   const timer = useRef(null);
   const popoverId = useId();
 
-  const { data, error, isFetching, refetch } = useQuery({
+  const { data, error } = useQuery({
     queryKey: ['topic-example', topicId],
     queryFn: () => fetchExample(topicId),
     enabled: open,
@@ -122,7 +122,7 @@ export default function TopicExample({ topicId, topicName }) {
       window.removeEventListener('scroll', update, true);
       window.removeEventListener('resize', update);
     };
-  }, [open, data, error, isFetching]);
+  }, [open, data, error]);
 
   // A pinned popover closes on Escape or on a click outside it and its trigger.
   useEffect(() => {
@@ -148,7 +148,7 @@ export default function TopicExample({ topicId, topicName }) {
   let body;
   if (error) {
     body = <p className="topic-example-status">No example is available for this topic yet.</p>;
-  } else if (!data || isFetching) {
+  } else if (!data) {
     body = <p className="topic-example-status">Loading example…</p>;
   } else {
     body = (
@@ -208,16 +208,6 @@ export default function TopicExample({ topicId, topicName }) {
             )}
           </div>
           {body}
-          {data && !error && (
-            <button
-              type="button"
-              className="topic-example-another"
-              disabled={isFetching}
-              onClick={() => refetch()}
-            >
-              Another example
-            </button>
-          )}
         </div>,
         document.body,
       )}
