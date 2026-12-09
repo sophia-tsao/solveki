@@ -17,6 +17,10 @@ class RequestLoggingMiddleware:
     which is what you compare against the ``myapp.startup`` cold-start line to
     see whether a slow request was cold start or real work. Logged at INFO on
     the ``myapp.request`` logger, so it appears wherever ``myapp`` logs go.
+
+    The same time goes out in a ``Server-Timing: app;dur=<ms>`` header, so the
+    staging performance check (scripts/perf_check.py) can budget server time
+    without the network between GitHub and Cloud Run in the number.
     """
 
     def __init__(self, get_response):
@@ -26,6 +30,7 @@ class RequestLoggingMiddleware:
         start = time.perf_counter()
         response = self.get_response(request)
         duration_ms = (time.perf_counter() - start) * 1000
+        response['Server-Timing'] = f'app;dur={duration_ms:.1f}'
         logger.info(
             '%s %s -> %s in %.1fms',
             request.method,

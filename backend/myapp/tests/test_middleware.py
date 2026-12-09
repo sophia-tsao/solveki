@@ -46,3 +46,10 @@ class OriginCheckTests(TestCase):
     def test_safe_methods_ignore_origin(self):
         response = self.client.get("/settings/", headers={"Origin": "https://evil.example"})
         self.assertEqual(response.status_code, 200)
+
+
+class ServerTimingTests(TestCase):
+    def test_responses_carry_server_time(self):
+        # scripts/perf_check.py budgets this number on staging.
+        header = Client().get("/auth/me/")["Server-Timing"]
+        self.assertRegex(header, r"^app;dur=\d+(\.\d+)?$")

@@ -253,3 +253,46 @@ class AuthGuardTests(TestCase):
             with self.subTest(url=url):
                 response = getattr(self.client, method)(url)
                 self.assertEqual(response.status_code, 401)
+
+
+@override_settings(PERF_LOGIN_TOKEN="s3cret")
+class PerfLoginTests(TestCase):
+    """auth/perf-login/ signs in only the perf account, only with the token."""
+
+    def setUp(self):
+        self.client = Client()
+        self.perf_user = make_user(username="seed_perf_stu")
+
+    def _post(self, token):
+        headers = {"X-Perf-Token": token} if token is not None else {}
+        return self.client.post("/auth/perf-login/", headers=headers)
+
+    def test_right_token_signs_in_the_perf_account(self):
+        response = self._post("s3cret")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get("/auth/me/").json()["user"]["id"], self.perf_user.id)
+
+    def test_wrong_or_missing_token_is_404(self):
+        self.assertEqual(self._post("nope").status_code, 404)
+        self.assertEqual(self._post(None).status_code, 404)
+        self.assertFalse(self.client.get("/auth/me/").json()["authenticated"])
+
+    @override_settings(PERF_LOGIN_TOKEN="")
+    def test_off_without_a_configured_token(self):
+        # Production has no token: even an empty header must not match.
+        self.assertEqual(self._post("").status_code, 404)
+
+    def test_missing_perf_account_is_404(self):
+        self.perf_user.delete()
+        self.assertEqual(self._post("s3cret").status_code, 404)
+
+    def test_keeps_history_but_clears_decks(self):
+        # Unlike test-login, perf-login keeps the seeded history; it only drops
+        # the decks, so the check's next /deck/ builds one from scratch.
+        import datetime
+        from myapp.models import DailyDeck
+        Settings.objects.create(user=self.perf_user, questions_per_day=25)
+        DailyDeck.objects.create(user=self.perf_user, date=datetime.date.today(), problems=[])
+        self._post("s3cret")
+        self.assertEqual(Settings.load(self.perf_user).questions_per_day, 25)
+        self.assertFalse(DailyDeck.objects.filter(user=self.perf_user).exists())

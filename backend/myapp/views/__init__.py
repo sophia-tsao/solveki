@@ -18,6 +18,7 @@ from .auth import (
     me,
     google_login,
     test_login,
+    perf_login,
     logout_view,
     delete_account,
 )
@@ -74,6 +75,7 @@ __all__ = [
     "me",
     "google_login",
     "test_login",
+    "perf_login",
     "logout_view",
     "delete_account",
     "view_courses",

@@ -1,3 +1,4 @@
+import hmac
 import json
 import logging
 
@@ -180,6 +181,34 @@ def test_login(request):
     privacy.set_display_name(user, "E2E", "User")
     login(request, user)
     logger.info("Test login for user %s (ENABLE_TEST_LOGIN is on)", user.id)
+    return JsonResponse({"authenticated": True, "user": _serialize_user(user)})
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def perf_login(request):
+    """Sign in the performance-check account, for the staging performance check.
+
+    Unlike `test_login`, this keeps the account's practice history: the check
+    measures decks built from a realistic one (seeded by `manage.py
+    seed_perf_account`). Only its decks are cleared, so the next /deck/ request
+    builds today's deck from scratch, the slow path the check is there for. It only works when PERF_LOGIN_TOKEN is set
+    (staging only) and the request's X-Perf-Token header matches it, and it
+    only signs in PERF_LOGIN_USERNAME, which must already exist. Anything else
+    is a 404, so the route is invisible.
+    """
+    expected = getattr(django_settings, "PERF_LOGIN_TOKEN", "")
+    given = request.headers.get("X-Perf-Token", "")
+    if not expected or not hmac.compare_digest(given.encode(), expected.encode()):
+        raise Http404()
+    user = get_user_model().objects.filter(
+        username=django_settings.PERF_LOGIN_USERNAME
+    ).first()
+    if user is None:
+        raise Http404()
+    user.decks.all().delete()
+    login(request, user)
+    logger.info("Perf login for user %s", user.id)
     return JsonResponse({"authenticated": True, "user": _serialize_user(user)})
 
 

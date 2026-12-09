@@ -1,0 +1,33 @@
+{
+  "samples": 10,
+  "endpoints": {
+    "first_request": {
+      "server_ms": 3000,
+      "why": "first request on the new instance; includes waking Neon if staging sat idle"
+    },
+    "first_deck_build": {
+      "server_ms": 4000,
+      "why": "first deck on a fresh instance; was ~17000 when generators loaded lazily"
+    },
+    "login": {
+      "server_ms": 800,
+      "why": "sign-in"
+    },
+    "deck_build": {
+      "server_ms": 2500,
+      "why": "building today's deck (first practice page of the day)"
+    },
+    "deck_load": {
+      "server_ms": 1000,
+      "why": "reopening today's deck"
+    },
+    "auth_me": {
+      "server_ms": 400,
+      "why": "session check every page load makes"
+    },
+    "dashboard": {
+      "server_ms": 1500,
+      "why": "student dashboard"
+    }
+  }
+}

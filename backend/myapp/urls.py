@@ -4,6 +4,7 @@ urlpatterns = [
     path('auth/me/', views.me, name="me"),
     path('auth/google/', views.google_login, name="google_login"),
     path('auth/test-login/', views.test_login, name="test_login"),
+    path('auth/perf-login/', views.perf_login, name="perf_login"),
     path('auth/logout/', views.logout_view, name="logout"),
     path('auth/delete/', views.delete_account, name="delete_account"),
     path('deck/', views.get_deck, name="get_deck"),
