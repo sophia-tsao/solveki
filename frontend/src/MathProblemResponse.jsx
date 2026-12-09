@@ -63,7 +63,7 @@ function MathProblemResponse(props) {
         }
     }
     return (
-        <div style={{width: '100%', display: 'flex', gap: '8px', alignItems: 'flex-start'}}>
+        <div style={{width: '100%', display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'flex-start'}}>
             {props.choices?.length ? (
                 <select
                     ref={inputRef}

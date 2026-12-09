@@ -2,17 +2,19 @@
    itself also carries .math-problem-input, so it shares the text box's border,
    focus ring and red "incorrect" state. */
 
+/* The wrapper adds no box of its own: the field and the symbol row sit
+   directly in the answer row (MathProblemResponse), which wraps. The field
+   shares the first line with Submit; the symbols take the full width below
+   both, so a wider or narrower button never re-wraps them. */
 .math-answer {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+    display: contents;
 }
 
-.math-answer-field {
+.math-problem-input.math-answer-field {
     display: block;
-    width: 100%;
+    flex: 1;
+    min-width: 0;
+    width: auto;
     /* Room for a stacked fraction without the box jumping in height. */
     min-height: 50px;
     padding: 8px 12px;
@@ -40,6 +42,8 @@
 }
 
 .math-answer-symbols {
+    order: 1;
+    flex-basis: 100%;
     display: flex;
     flex-wrap: wrap;
     gap: 3px;
