@@ -27,12 +27,16 @@ test.describe('courses page', () => {
     const firstCourse = page.locator('.course-bar').first();
     await firstCourse.locator('.course-bar-name').click();
 
-    // The checkbox is controlled and only flips once the API round-trip
-    // resolves, so click and assert with a retrying expectation rather than
-    // .check() (which expects the state to change synchronously).
+    // The checkbox flips optimistically, before the save reaches the server, so
+    // wait for the save's response too: reloading earlier cancels the request
+    // and the selection is (rightly) gone after the reload.
     const firstTopic = firstCourse.locator('.topic-checkbox').first();
     await expect(firstTopic).not.toBeChecked();
+    const saved = page.waitForResponse(
+      (res) => /\/topics\/\d+\/select/.test(res.url()) && res.request().method() === 'PATCH',
+    );
     await firstTopic.click();
+    expect((await saved).ok()).toBe(true);
     await expect(firstTopic).toBeChecked();
 
     // Reload and re-open: the selection came from the server, so it sticks.

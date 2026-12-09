@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 
 from django.http import JsonResponse, Http404
 from django.views.decorators.http import require_http_methods
@@ -150,34 +151,56 @@ def google_login(request):
     )
 
 
+# E2E users are "e2e-<name>"; the name is a short slug chosen by the test.
+_TEST_USER_NAME = re.compile(r"^[a-z0-9-]{1,30}$")
+_TEST_ROLES = {"student": Settings.STUDENT, "teacher": Settings.TEACHER, "none": None}
+
+
 @csrf_exempt
 @require_http_methods(["POST"])
 def test_login(request):
-    """Log in a fixed test user with a clean slate, for the E2E suite.
+    """Log in an E2E test user with a clean slate.
 
     Guarded by ENABLE_TEST_LOGIN: when the flag is off (the default, and always
     in production) this returns 404 so the route is invisible. The end-to-end
     run sets ENABLE_TEST_LOGIN=1 so Playwright can obtain a real session cookie.
 
-    Each call resets the test user's practice state — topic selections, daily
-    decks, and settings — so a test can call it (e.g. in beforeEach) to start
-    from a known-clean state regardless of what earlier tests did. The single
-    shared user means tests can't rely on the database for isolation otherwise.
+    The optional JSON body picks the user and its role:
+    `{"user": "teacher", "role": "teacher", "first_name": "Tess", "last_name": "T"}`.
+    `user` (default "user") names the account `e2e-<user>`, so one test can
+    drive a teacher and a student side by side. `role` is "student" (default),
+    "teacher", or "none" for a brand-new user who still sees the role picker.
+
+    Each call deletes and recreates that user, so nothing (selections, decks,
+    SM-2 reviews, answer history, classes, assignments) survives from an earlier
+    test: a call in beforeEach starts every test from the same state.
     """
     if not getattr(django_settings, "ENABLE_TEST_LOGIN", False):
         raise Http404()
+    body = {}
+    if request.content_type == "application/json" and request.body:
+        try:
+            body = json.loads(request.body)
+        except ValueError:
+            body = None
+    if not isinstance(body, dict):
+        return JsonResponse({"error": "Body must be a JSON object"}, status=400)
+    name = body.get("user", "user")
+    role_key = body.get("role", "student")
+    if not isinstance(name, str) or not _TEST_USER_NAME.match(name) or role_key not in _TEST_ROLES:
+        return JsonResponse({"error": "Unknown test user or role"}, status=400)
+
     User = get_user_model()
-    user, _ = User.objects.get_or_create(username="e2e-user")
-    # Reset to a clean slate: no selected topics, no deck, default settings.
-    user.topic_selections.all().delete()
-    user.decks.all().delete()
-    Settings.objects.filter(user=user).delete()
-    # The role lives on Settings, so the reset would leave the user as a
-    # brand-new one who hasn't chosen a role, and the app would show only the
-    # role picker. The suite tests the student app, so recreate the settings as
-    # an already-chosen student (everything else at its default).
-    Settings.objects.create(user=user, role=Settings.STUDENT, role_chosen=True)
-    privacy.set_display_name(user, "E2E", "User")
+    username = f"e2e-{name}"
+    # Deleting cascades to everything the user owns or did.
+    User.objects.filter(username=username).delete()
+    user = User.objects.create(username=username)
+    role = _TEST_ROLES[role_key]
+    if role is None:
+        Settings.objects.create(user=user)
+    else:
+        Settings.objects.create(user=user, role=role, role_chosen=True)
+    privacy.set_display_name(user, body.get("first_name", "E2E"), body.get("last_name", "User"))
     login(request, user)
     logger.info("Test login for user %s (ENABLE_TEST_LOGIN is on)", user.id)
     return JsonResponse({"authenticated": True, "user": _serialize_user(user)})

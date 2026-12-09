@@ -15,6 +15,9 @@ import { defineConfig, devices } from '@playwright/test';
 // origin allowed to send credentialed requests). See config/settings.py.
 const BASE_URL = process.env.E2E_BASE_URL || 'http://localhost:5173';
 const API_URL = process.env.E2E_API_URL || 'http://localhost:8000';
+// The preview server listens on BASE_URL's port, so a local run can use a spare
+// port (the backend's CORS_ALLOWED_ORIGINS must then list that origin).
+const PORT = new URL(BASE_URL).port || '5173';
 
 export const STORAGE_STATE = './e2e/.auth/state.json';
 
@@ -27,11 +30,19 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   forbidOnly: !!process.env.CI,
-  retries: process.env.CI ? 2 : 0,
+  // One retry in CI records a trace of the failure, but a test that only passes
+  // on its retry still fails the run: flaky tests get fixed, not hidden.
+  retries: process.env.CI ? 1 : 0,
+  failOnFlakyTests: !!process.env.CI,
   reporter: process.env.CI ? [['html'], ['github']] : 'list',
 
   // Passed to global-setup.js, which needs the backend URL to log in.
   globalSetup: './e2e/global-setup.js',
+
+  // Room for a slow or busy machine: the suite waits on real network round
+  // trips and MathLive's lazy load, which take longer than Playwright's 5 s
+  // default allows on a loaded CI runner.
+  expect: { timeout: 10_000 },
 
   use: {
     baseURL: BASE_URL,
@@ -50,7 +61,7 @@ export default defineConfig({
   // Build and serve the SPA with the backend URL baked in. Reuses an already
   // running preview server locally so re-runs are fast.
   webServer: {
-    command: `npm run build && npm run preview -- --port 5173 --strictPort`,
+    command: `npm run build && npm run preview -- --port ${PORT} --strictPort`,
     url: BASE_URL,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,

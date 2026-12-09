@@ -172,32 +172,46 @@ class TestLoginTests(TestCase):
         self.assertTrue(self.client.get("/auth/me/").json()["authenticated"])
 
     @override_settings(ENABLE_TEST_LOGIN=True)
-    def test_reuses_same_user(self):
+    def test_reuses_same_username(self):
         self.client.post("/auth/test-login/")
         self.client.post("/auth/test-login/")
         self.assertEqual(User.objects.filter(username="e2e-user").count(), 1)
 
     @override_settings(ENABLE_TEST_LOGIN=True)
-    def test_resets_state_on_login(self):
-        from myapp.models import Course, Topic, UserTopicSelection, Settings, DailyDeck
+    def test_resets_all_state_on_login(self):
+        # Everything a test can leave behind must be gone on the next login, or
+        # E2E tests depend on their order: SM-2 reviews left by one test would
+        # change the next test's deck length, for instance.
         from django.utils import timezone
+        from myapp.models import (
+            AnswerRecord, Classroom, DailyDeck, DailyPractice, DailyTopicGrade, TopicReview,
+            UserTopicSelection,
+        )
+        from .factories import make_course, make_topic
 
-        # First login creates the user; seed some state onto it.
         self.client.post("/auth/test-login/")
         user = User.objects.get(username="e2e-user")
-        course = Course.objects.create(course_name="C", grade_level=1)
-        topic = Topic.objects.create(topic_name="T", course=course, generator_name="addition")
+        topic = make_topic(make_course())
+        today = timezone.localdate()
         UserTopicSelection.objects.create(user=user, topic=topic)
-        Settings.objects.update_or_create(user=user, defaults={"questions_per_day": 3})
-        DailyDeck.objects.create(user=user, date=timezone.localdate(), problems=[], current_index=0)
+        Settings.objects.filter(user=user).update(questions_per_day=3, angle_unit="radians")
+        DailyDeck.objects.create(user=user, date=today, problems=[], current_index=0)
+        TopicReview.objects.create(user=user, topic=topic)
+        DailyTopicGrade.objects.create(
+            user=user, topic=topic, date=today, applied_quality=5,
+            snapshot_ease=2.5, snapshot_interval=0, snapshot_repetitions=0,
+        )
+        DailyPractice.objects.create(user=user, date=today)
+        AnswerRecord.objects.create(user=user, topic=topic, date=today, outcome="correct_first")
+        Classroom.objects.create(teacher=user, name="Left over", join_code="LEFTOV")
 
-        # A fresh login wipes selections, decks, and resets settings to defaults,
-        # except that the user is a student who has already chosen that role.
         self.client.post("/auth/test-login/")
-        self.assertFalse(UserTopicSelection.objects.filter(user=user).exists())
-        self.assertFalse(DailyDeck.objects.filter(user=user).exists())
+        user = User.objects.get(username="e2e-user")
+        for model in (UserTopicSelection, DailyDeck, TopicReview, DailyTopicGrade, DailyPractice, AnswerRecord):
+            self.assertFalse(model.objects.filter(user=user).exists(), model.__name__)
+        self.assertFalse(Classroom.objects.filter(name="Left over").exists())
         reset = Settings.objects.get(user=user)
-        self.assertEqual(reset.questions_per_day, 10)
+        self.assertEqual((reset.questions_per_day, reset.angle_unit), (10, ""))
         self.assertEqual(reset.role, Settings.STUDENT)
         self.assertTrue(reset.role_chosen)
 
@@ -208,6 +222,35 @@ class TestLoginTests(TestCase):
         user = self.client.post("/auth/test-login/").json()["user"]
         self.assertEqual(user["role"], "student")
         self.assertTrue(user["role_chosen"])
+
+    @override_settings(ENABLE_TEST_LOGIN=True)
+    def test_named_teacher(self):
+        response = self.client.post(
+            "/auth/test-login/",
+            data=json.dumps({"user": "teacher", "role": "teacher", "first_name": "Tess", "last_name": "Teach"}),
+            content_type="application/json",
+        )
+        user = response.json()["user"]
+        self.assertEqual((user["role"], user["role_chosen"], user["name"]), ("teacher", True, "Tess Teach"))
+        self.assertTrue(User.objects.filter(username="e2e-teacher").exists())
+        # A second named user doesn't disturb the default one.
+        self.assertFalse(User.objects.filter(username="e2e-user").exists())
+
+    @override_settings(ENABLE_TEST_LOGIN=True)
+    def test_role_none_shows_the_role_picker(self):
+        response = self.client.post(
+            "/auth/test-login/", data=json.dumps({"user": "new", "role": "none"}), content_type="application/json",
+        )
+        self.assertFalse(response.json()["user"]["role_chosen"])
+
+    @override_settings(ENABLE_TEST_LOGIN=True)
+    def test_rejects_bad_input(self):
+        for body in ("{\"user\": \"Robert'); DROP\"}", '{"user": ""}', '{"role": "admin"}', '[1]', 'not json',
+                     '{"user": 5}', '{"user": "%s"}' % ("x" * 31)):
+            with self.subTest(body=body):
+                response = self.client.post("/auth/test-login/", data=body, content_type="application/json")
+                self.assertEqual(response.status_code, 400)
+        self.assertFalse(User.objects.filter(username__startswith="e2e-").exclude(username="e2e-user").exists())
 
 
 class LogoutAndDeleteTests(TestCase):
@@ -253,3 +296,96 @@ class AuthGuardTests(TestCase):
             with self.subTest(url=url):
                 response = getattr(self.client, method)(url)
                 self.assertEqual(response.status_code, 401)
+
+
+@override_settings(GOOGLE_OAUTH_CLIENT_ID="test-client-id")
+class GoogleLoginRecoveryTests(TestCase):
+    """Google sign-in survives accounts and races left over from failures."""
+
+    TOKEN = {"email": "r@example.com", "email_verified": True, "sub": "s-race"}
+
+    def _post(self):
+        return self.client.post(
+            "/auth/google/", data=json.dumps({"credential": "tok"}),
+            content_type="application/json",
+        )
+
+    @mock.patch("myapp.views.google_id_token.verify_oauth2_token")
+    def test_half_created_account_without_settings_logs_in(self, mock_verify):
+        # An outage between creating the User and its Settings leaves a bare
+        # User row; the next login must finish the job, not 500.
+        mock_verify.return_value = self.TOKEN
+        user = User.objects.create(username=privacy.login_key("s-race"))
+        self.assertFalse(Settings.objects.filter(user=user).exists())
+
+        response = self._post()
+
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["user"]["id"], user.id)
+        self.assertFalse(data["user"]["role_chosen"])
+        self.assertFalse(data["is_new_user"])
+        settings = Settings.objects.get(user=user)
+        self.assertEqual(settings.email_lookup, privacy.email_lookup_key("r@example.com"))
+
+    @mock.patch("myapp.views.google_id_token.verify_oauth2_token")
+    def test_racing_first_logins_share_one_account(self, mock_verify):
+        # Two first logins for one Google account: both find no user, then the
+        # other request inserts it just before this one creates it. The losing
+        # request must reuse that row (one User, 200), not 500 on the unique
+        # username or make a second account.
+        mock_verify.return_value = self.TOKEN
+        key = privacy.login_key("s-race")
+        real_filter = User.objects.filter
+        lookups = []
+
+        def filter_then_race(*args, **kwargs):
+            result = real_filter(*args, **kwargs)
+            if kwargs.get("username") == key and not lookups:
+                lookups.append(key)
+                list(result)  # evaluate "no such user" before the rival commits
+                User.objects.create(username=key)  # the rival request's insert
+            return result
+
+        with mock.patch.object(User.objects, "filter", side_effect=filter_then_race):
+            response = self._post()
+
+        self.assertEqual(lookups, [key], "race was not simulated")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(User.objects.filter(username=key).count(), 1)
+        self.assertEqual(response.json()["user"]["id"], User.objects.get(username=key).id)
+
+    @mock.patch("myapp.views.google_id_token.verify_oauth2_token")
+    def test_create_losing_the_race_reuses_the_winner(self, mock_verify):
+        # Same race, hitting the INSERT itself: every read this request makes
+        # before inserting ran before the rival committed, so its own INSERT
+        # trips the unique username (a real Postgres IntegrityError). The
+        # winner's row must be returned rather than a 500.
+        from django.db.models.query import QuerySet
+
+        mock_verify.return_value = self.TOKEN
+        key = privacy.login_key("s-race")
+        winner = User.objects.create(username=key)  # committed by the rival
+        real_filter, real_get = User.objects.filter, QuerySet.get
+        stale = {"filter": True, "get": True}
+
+        def stale_filter(*args, **kwargs):
+            if kwargs.get("username") == key and stale["filter"]:
+                stale["filter"] = False
+                return User.objects.none()
+            return real_filter(*args, **kwargs)
+
+        def stale_get(qs, *args, **kwargs):
+            if qs.model is User and kwargs.get("username") == key and stale["get"]:
+                stale["get"] = False
+                raise User.DoesNotExist
+            return real_get(qs, *args, **kwargs)
+
+        with mock.patch.object(User.objects, "filter", side_effect=stale_filter),                 mock.patch.object(QuerySet, "get", autospec=True, side_effect=stale_get):
+            response = self._post()
+
+        self.assertEqual(stale, {"filter": False, "get": False}, "race was not simulated")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["user"]["id"], winner.id)
+        self.assertFalse(response.json()["is_new_user"])
+        self.assertEqual(User.objects.filter(username=key).count(), 1)

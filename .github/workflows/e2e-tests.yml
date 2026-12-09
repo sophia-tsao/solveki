@@ -11,9 +11,21 @@ on:
 jobs:
   e2e:
     runs-on: ubuntu-latest
+    # Postgres, like production: SQLite would skip constraints the app relies
+    # on (e.g. ActivityFlag's one-flag-per-day, NULLS NOT DISTINCT).
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: solveki
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       # Settings default DEBUG off (and then require SECRET_KEY); CI runs as dev.
       DEBUG: "1"
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/solveki?sslmode=disable
     steps:
       - uses: actions/checkout@v4
 
