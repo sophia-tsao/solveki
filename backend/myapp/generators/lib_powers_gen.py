@@ -281,11 +281,14 @@ def product_of_scientific_notations(min_exp=-9, max_exp=9):
         "Format your answer as m*10^e, e.g. 5.0*10^4 -> write 5*10^4. "
         "Round the decimal part to the nearest thousandth if necessary."
     )
-    solution = f"{num(mantissa)}*10^{exponent}"
+    # A mantissa like 9.9999 rounds to 10.000, which is 1 * 10 in scientific
+    # notation: carry that 10 into the exponent.
+    answer_exp = exponent + 1 if num(mantissa) == "10" else exponent
+    final = Fraction(1) if answer_exp != exponent else Fraction(num(mantissa))
+    solution = f"{num(final)}*10^{answer_exp}"
 
     # The product of two 2dp mantissas is exact at 4dp (5dp once normalised),
     # so the steps carry it unrounded and only the answer is rounded.
-    final = Fraction(num(mantissa))
     product = a * b
     s = Steps()
     s.step("Multiply the decimal parts together and the powers of ten together.",
@@ -297,7 +300,17 @@ def product_of_scientific_notations(min_exp=-9, max_exp=9):
         s.step(f"${num(product, 4)}$ is not between $1$ and $10$, so move the decimal "
                "point one place left and add $1$ to the exponent.",
                rf"{num(product, 4)} \times 10^{{{p + q}}} = {num(mantissa, 5)} \times 10^{{{exponent}}}")
-    _typed_answer(s, rf"{num(final)} \times 10^{{{exponent}}}", solution,
+    if answer_exp != exponent:
+        s.step(f"Rounded to the nearest thousandth, ${num(mantissa, 5)}$ becomes $10$, "
+               r"which is not less than $10$: write it as $1 \times 10^1$ and add $1$ "
+               "to the exponent.",
+               rf"{num(mantissa, 5)} \times 10^{{{exponent}}} \approx 10 \times 10^{{{exponent}}} "
+               rf"= 1 \times 10^{{{answer_exp}}}")
+    _typed_answer(s, rf"{num(final)} \times 10^{{{answer_exp}}}", solution,
                   lead="Rounded to the nearest thousandth, the answer is"
                   if final != mantissa else "The answer is")
+    if answer_exp != exponent:
+        # Truncating instead of rounding is accepted (9.9999 -> 9.999).
+        cut = Fraction(int(mantissa * 1000), 1000)
+        return problem, solution, s.done(), [f"{num(cut)}*10^{exponent}"]
     return problem, solution, s.done()

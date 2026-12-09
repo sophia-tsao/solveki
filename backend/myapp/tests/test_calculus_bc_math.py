@@ -828,3 +828,30 @@ class Acceptance(SimpleTestCase):
         lo, hi = pair(card["solution"])
         self.assertTrue(self.accepts(card, f"{lo} < x < {hi}"))
         self.assertFalse(self.accepts(card, f"{lo} <= x <= {hi}"))
+
+
+# A unit coefficient ("1t^{2}", "-1x^{-1}", "1\cos^2(4\theta)", "1P") or a doubled
+# sign ("+ -", "- -", "+ +") anywhere in a problem or step.
+_GLITCH = re.compile(
+    r"(?<![\w.{(^])-?1(?:[a-zA-Z]|\\(?:sqrt|sin|cos|tan|sec|csc|cot|ln|log|theta|pi|arc)|e\^)"
+    r"|\+\s*-|-\s*-|\+\s*\+")
+
+
+class NoCoefficientGlitches(SimpleTestCase):
+    def test_pattern_catches_known_glitches(self):
+        for text in [r"A = \int 1\cos^2(4\theta) \, d\theta", "3 + -2"]:
+            self.assertIsNotNone(_GLITCH.search(text), text)
+        for text in (r"x^{-1}", r"\frac{1}{x}", "11x", "0.1x", r"1 - \cos x", "x + 1"):
+            self.assertIsNone(_GLITCH.search(text), text)
+
+    def test_every_variant(self):
+        for name, gen in LOCAL_GENERATORS.items():
+            if getattr(gen, "__module__", "") != calculus_bc.__name__:
+                continue
+            for variant in getattr(gen, "variants", [None]):
+                random.seed(0)
+                for _ in range(300):
+                    out = gen(variant=variant) if variant else gen()
+                    problem, steps = out[0], out[2]
+                    for text in [problem, *(s["text"] for s in steps), *(s["math"] or "" for s in steps)]:
+                        self.assertIsNone(_GLITCH.search(text), f"{name}[{variant}]: {text}")

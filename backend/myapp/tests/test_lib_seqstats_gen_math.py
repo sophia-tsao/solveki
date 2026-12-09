@@ -131,6 +131,38 @@ class DataSummaryTests(TypeabilityMixin, TestCase):
             )
 
 
+    def test_data_summary_rounds_the_exact_values(self):
+        # Exact comparison (no tolerance): each statistic is the half-up 3dp
+        # rounding of its exact value. A variance over N = 12 can end in
+        # ...0625, where a float that drifted to ...06249999 misrounds.
+        import random
+        from decimal import localcontext
+        random.seed(0)
+        gen = classic(LOCAL_GENERATORS["data_summary"])
+        for _ in range(2000):
+            problem, solution = gen()[:2]
+            data = [int(v) for v in self.DATA.search(problem).group("data").split(", ")]
+            n = len(data)
+            mean = Fraction(sum(data), n)
+            variance = sum((x - mean) ** 2 for x in data) / n
+            with localcontext() as ctx:
+                ctx.prec = 50
+                sd = (Decimal(variance.numerator) / Decimal(variance.denominator)).sqrt()
+            self.assertEqual(solution, f"{num(mean)}, {num(sd)}, {num(variance)}", problem)
+
+    def test_data_summary_variance_tie_rounds_up(self):
+        # Data whose population variance is exactly 127.1875 (= 2035/16).
+        import random
+        from unittest import mock
+        data = [46, 29, 23, 20, 35, 26, 22, 47, 44, 37, 32, 8]
+        mean = Fraction(sum(data), 12)
+        self.assertEqual(sum((x - mean) ** 2 for x in data) / 12, Fraction(2035, 16))
+        draws = iter(data)
+        with mock.patch.object(random, "choice", return_value=12),                 mock.patch.object(random, "randint", side_effect=lambda lo, hi: next(draws)):
+            solution = classic(LOCAL_GENERATORS["data_summary"])()[1]
+        self.assertTrue(solution.endswith(", 127.188"), solution)
+
+
 class ArithmeticProgressionSumTests(TypeabilityMixin, TestCase):
     PROBLEM = re.compile(
         rf"first (?P<n>\d+) terms .* first term (?P<a>{INT}) and common "

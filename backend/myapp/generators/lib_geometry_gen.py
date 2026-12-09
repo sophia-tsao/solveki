@@ -266,6 +266,9 @@ def distance_two_points(coord_min=-15, coord_max=15):
     y1 = _coord(coord_min, coord_max)
     x2 = _coord(coord_min, coord_max)
     y2 = _coord(coord_min, coord_max)
+    while (x2, y2) == (x1, y1):  # distinct points, so the distance is > 0
+        x2 = _coord(coord_min, coord_max)
+        y2 = _coord(coord_min, coord_max)
     dist = math.hypot(x2 - x1, y2 - y1)
     problem = (
         f"Find the distance between the points $({x1}, {y1})$ and "

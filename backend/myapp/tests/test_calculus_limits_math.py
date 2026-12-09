@@ -748,3 +748,30 @@ class Acceptance(SimpleTestCase):
         for typed in (f"[{lo}, {hi}]", f"{lo} < x < {hi}", f"between {lo} and {hi}"):
             self.assertTrue(self.accepts(zero, typed), typed)
         self.assertFalse(self.accepts(zero, f"({hi}, {int(hi) + 1})"))
+
+
+class TableCardsFit(SimpleTestCase):
+    """Every table on a calculus_limits card fits the 540 px card: at most 5 data
+    columns, set in footnotesize (a 6-column table overflowed the card)."""
+
+    MAX_COLUMNS = 5
+    TABLE = re.compile(r"(?P<size>\\footnotesize\s*)?\\begin\{array\}\{c\|(?P<cols>[^}]*)\}(?P<body>.*?)\\end\{array\}")
+
+    def test_every_variant(self):
+        tables = 0
+        for name, gen in LOCAL_GENERATORS.items():
+            if getattr(gen, "__module__", "") != calculus_limits.__name__:
+                continue
+            for variant in getattr(gen, "variants", [None]):
+                random.seed(0)
+                for _ in range(200):
+                    problem = (gen(variant=variant) if variant else gen())[0]
+                    for m in self.TABLE.finditer(problem):
+                        tables += 1
+                        label = f"{name}[{variant}]: {problem}"
+                        self.assertLessEqual(len(m["cols"].replace("|", "")), self.MAX_COLUMNS, label)
+                        for row in m["body"].split(r"\\"):
+                            cells = row.replace(r"\hline", "").split("&")
+                            self.assertLessEqual(len(cells) - 1, self.MAX_COLUMNS, label)
+                        self.assertTrue(m["size"], f"table not in footnotesize: {label}")
+        self.assertGreater(tables, 0, "no tables found; the pattern is stale")

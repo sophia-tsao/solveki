@@ -243,3 +243,44 @@ class ProductScientificTests(TestCase):
             self.assertAlmostEqual(
                 float(s.group(1)), _half_up(float(mantissa), 3), places=3,
                 msg=f"{problem!r} -> {solution!r}")
+
+    @staticmethod
+    def _expected(a, p, b, q):
+        """The answer from the exact product: half-up 3dp, renormalised if it hits 10."""
+        from myapp.generators._format import num
+        mantissa, exponent = a * b, p + q
+        if mantissa >= 10:
+            mantissa, exponent = mantissa / 10, exponent + 1
+        if num(mantissa) == "10":  # 9.9999 rounds to 10.000 = 1.000 * 10
+            mantissa, exponent = Fraction(1), exponent + 1
+        return f"{num(mantissa)}*10^{exponent}"
+
+    def test_answer_is_the_exact_product_rounded_once(self):
+        # Exact string comparison, no tolerance.
+        random.seed(0)
+        gen = classic(LOCAL_GENERATORS["product_of_scientific_notations"])
+        for _ in range(2000):
+            problem, solution = gen()[:2]
+            a, p, b, q = self.PROBLEM.search(problem).groups()
+            self.assertEqual(solution, self._expected(Fraction(a), int(p), Fraction(b), int(q)),
+                             problem)
+
+    def test_mantissa_rounding_to_ten_is_renormalised(self):
+        # 1.23 * 8.13 = 9.9999, which rounds to 10.000: the answer must be
+        # 1*10^(e+1), not the unnormalised 10*10^e.
+        from unittest import mock
+        draws = iter([123, 813, 2, 3])
+        with mock.patch.object(random, "randint", side_effect=lambda lo, hi: next(draws)):
+            problem, solution = classic(LOCAL_GENERATORS["product_of_scientific_notations"])()[:2]
+        self.assertIn("(1.23*10^2)(8.13*10^3)", problem)
+        self.assertEqual(solution, "1*10^6")
+        # ... and the truncated 9.999*10^5 is still accepted, through the card path.
+        from myapp.views.problems import _make_problem_for_topic
+
+        class _Topic:
+            id, generator_name = 1, "product_of_scientific_notations"
+        draws = iter([123, 813, 2, 3])
+        with mock.patch.object(random, "randint", side_effect=lambda lo, hi: next(draws)):
+            made = _make_problem_for_topic(_Topic(), variant="classic")
+        self.assertEqual(made["solution"], "1*10^6")
+        self.assertIn("9.999*10^5", made["alternatives"])

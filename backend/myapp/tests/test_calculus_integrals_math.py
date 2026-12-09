@@ -502,6 +502,21 @@ class _Arc(_Base):
 class ArcClassic(_Arc):
     variant = "classic"
 
+    def test_small_denominators(self):
+        # Regression: x^4/8 + 1/(4x^2) on [2, 3] gave 1175/144. Sample enough
+        # draws to hit every (curve, interval) pair, and check every exact
+        # length has a denominator of at most 12.
+        random.seed(0)
+        gen = LOCAL_GENERATORS[self.name]
+        seen = set()
+        for _ in range(2000):
+            problem, solution = gen(variant="classic")[:2]
+            m = re.search(r"\$y = (.+?)\$ from \$x = (\d+)\$ to \$x = (\d+)\$", problem)
+            seen.add(m.groups())
+            self.assertLessEqual(Fraction(solution).denominator, 12, problem)
+        # 10 + 6 + 3 + 1 (curve, interval) pairs; all of them were drawn.
+        self.assertEqual(len(seen), 20, sorted(seen))
+
 
 class ArcLine(_Arc):
     variant = "line"
@@ -630,3 +645,30 @@ class Acceptance(SimpleTestCase):
         card = self.card("calc_euler_method", "classic", lambda c: "." in c["solution"])
         self.assertTrue(self.accepts(card, card["solution"]))
         self.assertFalse(self.accepts(card, str(float(card["solution"]) + 0.1)))
+
+
+# A unit coefficient ("1t^{2}", "-1x^{-1}", "1\cos^2(4\theta)", "1P") or a doubled
+# sign ("+ -", "- -", "+ +") anywhere in a problem or step.
+_GLITCH = re.compile(
+    r"(?<![\w.{(^])-?1(?:[a-zA-Z]|\\(?:sqrt|sin|cos|tan|sec|csc|cot|ln|log|theta|pi|arc)|e\^)"
+    r"|\+\s*-|-\s*-|\+\s*\+")
+
+
+class NoCoefficientGlitches(SimpleTestCase):
+    def test_pattern_catches_known_glitches(self):
+        for text in [r"\int -1x^{-1} \, dx", r"\frac{dP}{dt} = 1P - 0.001P^{2}", "= -1y_0 + 1.5"]:
+            self.assertIsNotNone(_GLITCH.search(text), text)
+        for text in (r"x^{-1}", r"\frac{1}{x}", "11x", "0.1x", r"1 - \cos x", "x + 1"):
+            self.assertIsNone(_GLITCH.search(text), text)
+
+    def test_every_variant(self):
+        for name, gen in LOCAL_GENERATORS.items():
+            if getattr(gen, "__module__", "") != calculus_integrals.__name__:
+                continue
+            for variant in getattr(gen, "variants", [None]):
+                random.seed(0)
+                for _ in range(300):
+                    out = gen(variant=variant) if variant else gen()
+                    problem, steps = out[0], out[2]
+                    for text in [problem, *(s["text"] for s in steps), *(s["math"] or "" for s in steps)]:
+                        self.assertIsNone(_GLITCH.search(text), f"{name}[{variant}]: {text}")

@@ -139,6 +139,40 @@ class LocalGeneratorTests(TestCase):
                 self.assertIsInstance(solution, str)
                 self.assertTrue(solution)
 
+    # A generator that redraws "until" a condition holds can loop forever when
+    # the condition can't be met. Each variant gets this many calls, which must
+    # all return within the time limit (generous: a normal call takes ms).
+    _HANG_CALLS = 10
+    _HANG_LIMIT_SECONDS = 5
+
+    def test_no_generator_variant_hangs(self):
+        import threading
+        import time
+        import zlib
+
+        def run(call, done):
+            try:
+                for _ in range(self._HANG_CALLS):
+                    call()
+            except Exception:  # noqa: BLE001 - other tests report errors; this one only hangs
+                pass
+            done.set()
+
+        started = time.monotonic()
+        for name, generator in sorted(LOCAL_GENERATORS.items()):
+            for label, call in iter_variants(generator):
+                # Seeded per variant, so a hang reproduces regardless of order.
+                random.seed(zlib.crc32((name + label).encode()))
+                done = threading.Event()
+                # Daemon: a hung worker can't be killed, but mustn't block exit.
+                worker = threading.Thread(target=run, args=(call, done), daemon=True)
+                worker.start()
+                worker.join(self._HANG_LIMIT_SECONDS)
+                if not done.is_set():
+                    self.fail(f"{name}{label} did not return within "
+                              f"{self._HANG_LIMIT_SECONDS} s (seed crc32 of {name + label!r})")
+        self.assertLess(time.monotonic() - started, 60, "hang probe is too slow")
+
     def test_vertex_form_is_deterministic_under_seed(self):
         random.seed(42)
         problem1, solution1 = LOCAL_GENERATORS["vertex_form"]()[:2]

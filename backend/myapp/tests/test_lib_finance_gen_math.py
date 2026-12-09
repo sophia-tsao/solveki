@@ -6,9 +6,11 @@ the generator's solution over many random samples. We also guard typeability:
 no banned LaTeX tokens, no stray ``%`` sign in the solution, and no number
 carrying more than three decimals.
 """
+import itertools
 import math
 import random
 import re
+from unittest.mock import patch
 
 from django.test import TestCase
 
@@ -156,6 +158,24 @@ class ConditionalProbabilityTests(TestCase):
             _assert_typeable(self, problem, solution)
 
 
+    def test_answer_is_never_zero(self):
+        # Regression: ab_count could be 0, so the answer was 0.
+        random.seed(0)
+        gen = classic(LOCAL_GENERATORS["conditional_probability"])
+        for _ in range(SAMPLES):
+            problem, solution = gen()[:2]
+            self.assertGreater(float(solution), 0, problem)
+
+    def test_zero_overlap_draw_is_not_served(self):
+        # Force b_count=10 and the smallest overlap the old code allowed (0).
+        draws = itertools.chain([10], itertools.repeat(None))
+        gen = classic(LOCAL_GENERATORS["conditional_probability"])
+        with patch.object(lib_finance_gen.random, "randint",
+                          side_effect=lambda lo, hi: next(draws) or lo):
+            problem, solution = gen()[:2]
+        self.assertGreater(float(solution), 0, problem)
+
+
 class BinomialDistributionTests(TestCase):
     def test_matches(self):
         random.seed(0)
@@ -173,3 +193,21 @@ class BinomialDistributionTests(TestCase):
             self.assertLessEqual(float(solution), 1.0)
             self.assertGreaterEqual(float(solution), 0.0)
             _assert_typeable(self, problem, solution)
+
+    def test_answer_never_rounds_to_zero(self):
+        # Regression: tiny probabilities (e.g. 0 successes in 15 trials at
+        # p = 0.95) rounded to an answer of 0.
+        random.seed(0)
+        gen = classic(LOCAL_GENERATORS["binomial_distribution"])
+        for _ in range(SAMPLES):
+            problem, solution = gen()[:2]
+            self.assertGreater(float(solution), 0, problem)
+
+    def test_tiny_probability_draw_is_redrawn(self):
+        # Force n=15, k=0, p=0.95 first: 0.05^15 rounds to 0.
+        draws = itertools.chain([15, 0, 95], itertools.cycle([4, 2, 50]))
+        gen = classic(LOCAL_GENERATORS["binomial_distribution"])
+        with patch.object(lib_finance_gen.random, "randint",
+                          side_effect=lambda lo, hi: next(draws)):
+            problem, solution = gen()[:2]
+        self.assertGreater(float(solution), 0, problem)

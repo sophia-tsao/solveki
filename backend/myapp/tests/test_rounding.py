@@ -126,3 +126,43 @@ class ServedAlternativesTests(SimpleTestCase):
             if not 0 < Fraction(s) - Fraction(a) <= unit:
                 return False
         return True
+
+
+class RoundingSkillIsStrictTests(SimpleTestCase):
+    """Rounding *is* the skill on these cards: a truncated answer is wrong.
+
+    `arith_rounding` and `arith_round_decimal` round by hand rather than through
+    `num`, so the served card must carry no truncated `alternatives`. Each test
+    forces a value that rounds *up*, where truncating would give a different
+    (wrong) answer.
+    """
+
+    def _serve(self, name, randint, choice):
+        from myapp.generators import arithmetic
+        with mock.patch.object(arithmetic.random, "randint", side_effect=randint), \
+                mock.patch.object(arithmetic.random, "choice", side_effect=choice):
+            return _make_problem_for_topic(_Topic(name), variant="classic")
+
+    def test_round_decimal_rounding_up_accepts_no_truncation(self):
+        from decimal import Decimal
+        made = self._serve("arith_round_decimal", randint=[3, 476],
+                           choice=lambda seq: ("hundredth", Decimal("0.01")))
+        self.assertIn("3.476", made["problem"])
+        self.assertEqual(made["solution"], "3.48")
+        self.assertEqual(made["alternatives"], [])
+
+    def test_rounding_whole_number_up_accepts_no_truncation(self):
+        made = self._serve("arith_rounding", randint=[4768],
+                           choice=lambda seq: ("hundred", 100))
+        self.assertIn("4768", made["problem"])
+        self.assertEqual(made["solution"], "4800")
+        self.assertEqual(made["alternatives"], [])
+
+    def test_every_variant_serves_no_alternatives(self):
+        for name in ("arith_rounding", "arith_round_decimal"):
+            for variant in LOCAL_GENERATORS[name].variants:
+                random.seed(0)
+                for _ in range(200):
+                    made = _make_problem_for_topic(_Topic(name), variant=variant)
+                    self.assertEqual(made["alternatives"], [],
+                                     f"{name}[{variant}]: {made['problem']!r}")

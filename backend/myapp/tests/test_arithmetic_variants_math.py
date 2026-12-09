@@ -584,6 +584,20 @@ class MoneyLeftAfterBuying(_Base):
             have = int(re.search(r"With \$(\d+)\$ dollars", problem).group(1))
             bought = max(k for k in range(0, 1000) if k * price <= have)
             self.assertEqual(Fraction(solution), have - bought * price, problem)
+            # Regression: an exact division left 0 dollars, a non-question.
+            self.assertGreater(Fraction(solution), 0, problem)
+
+
+class MoneyAmountsHaveTwoDecimals(SimpleTestCase):
+    """Every dollar amount in an arith_money prompt is printed like 7.40, never 7.4."""
+
+    def test_every_variant(self):
+        for variant in LOCAL_GENERATORS["arith_money"].variants:
+            random.seed(0)
+            for _ in range(SAMPLES):
+                problem = LOCAL_GENERATORS["arith_money"](variant=variant)[0]
+                for amount in re.findall(r"\d+\.\d+", problem):
+                    self.assertRegex(amount, r"^\d+\.\d\d$", f"[{variant}] {problem}")
 
 
 class RectangleMissingSide(_Base):

@@ -375,6 +375,32 @@ class NormalLine(_Base):
             self.assertEqual(intercept, y0 - slope * c, problem)
         self.assertGreater(vertical, 0)
 
+    def test_normal_poly_caps(self):
+        # _normal_poly keeps 1 <= |f'(c)| <= 6, |f(c)| <= 30 and the normal's
+        # intercept numerator <= 40, so the intercept denominator divides f'(c)
+        # and is at most 6.
+        from myapp.generators.calculus_derivatives import (
+            _normal_poly, _poly_deriv, _poly_eval)
+        random.seed(0)
+        for _ in range(SAMPLES):
+            poly, c = _normal_poly(-3, 3)
+            m = _poly_eval(_poly_deriv(poly), c)
+            y0 = _poly_eval(poly, c)
+            b = y0 + Fraction(c, m)
+            self.assertTrue(1 <= abs(m) <= 6, (poly, c))
+            self.assertLessEqual(abs(y0), 30, (poly, c))
+            self.assertLessEqual(b.denominator, 6, (poly, c))
+            self.assertLessEqual(abs(b.numerator), 40, (poly, c))
+
+    def test_served_intercept_within_caps(self):
+        for problem, solution in self.samples():
+            if solution.startswith("x ="):
+                continue
+            slope, intercept = line(solution)
+            self.assertLessEqual(slope.denominator, 6, problem)
+            self.assertLessEqual(intercept.denominator, 6, problem)
+            self.assertLessEqual(abs(intercept.numerator), 40, problem)
+
 
 class NormalSlope(_Base):
     name, variant = "calc_normal_line", "slope_only"
@@ -603,3 +629,44 @@ class Acceptance(SimpleTestCase):
         exact = abs(float(card["solution"]))
         self.assertTrue(self.accepts(card, card["solution"]))
         self.assertFalse(self.accepts(card, str(round(exact + 0.01, 3))))
+
+
+class ShortAnswers(SimpleTestCase):
+    """Every @_short variant serves a friendly fraction: denominator <= 12 and
+    numerator (or integer) at most its max_num. `_short` gives up after 1000
+    redraws and serves whatever it last drew, so this catches a variant whose
+    draws rarely meet the caps."""
+
+    # (generator, variant, max_num) -- the caps on each @_short decorator.
+    CASES = [
+        ("calc_average_rate_of_change", "classic", 60),
+        ("calc_average_rate_of_change", "instantaneous", 60),
+        ("calc_average_rate_of_change", "from_table", 99),
+        ("calc_power_rule_rational_exponent", None, 99),
+        ("calc_inverse_function_derivative", "classic", 99),
+        ("calc_inverse_trig_derivative", "classic", 99),
+        ("calc_inverse_trig_derivative", "with_chain_rule", 99),
+        ("calc_chain_rule", "log_or_root", 99),
+    ]
+    MAX_DEN = 12
+
+    def test_caps(self):
+        for name, variant, max_num in self.CASES:
+            gen = LOCAL_GENERATORS[name]
+            random.seed(0)
+            for _ in range(500):
+                problem, solution = (gen(variant=variant) if variant else gen())[:2]
+                value = Fraction(solution.replace("$", "").strip())
+                label = f"{name}[{variant}]: {problem}"
+                self.assertLessEqual(value.denominator, self.MAX_DEN, label)
+                self.assertLessEqual(abs(value.numerator), max_num, label)
+
+    def test_caps_match_the_decorators(self):
+        # Keep CASES honest: read the decorator caps from the source.
+        import inspect
+        source = inspect.getsource(calculus_derivatives)
+        caps = re.findall(r"@_short\((?:max_num=(\d+))?\)\ndef (\w+)", source)
+        by_fn = {fn: int(cap or 99) for cap, fn in caps}
+        self.assertEqual(by_fn.get("calc_average_rate_of_change"), 60)
+        self.assertEqual(by_fn.get("_rate_instantaneous"), 60)
+        self.assertEqual(len(by_fn), len(self.CASES), by_fn)

@@ -1358,7 +1358,7 @@ def calc_ivt():
     """
     start = random.randint(-3, 2)
     step = random.choice([1, 1, 2])
-    size = random.choice([5, 6])
+    size = 5  # a sixth column overflows the 540 px card
     xs = [start + step * i for i in range(size)]
     k = random.randint(-3, 3)
     while True:

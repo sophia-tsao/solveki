@@ -6,6 +6,7 @@ the expected answer, and assert the generator's stated solution matches. We
 also assert every solution is typeable: no banned LaTeX/notation tokens and no
 decimal carrying more than three fractional digits.
 """
+import itertools
 import math
 import random
 import re
@@ -140,6 +141,26 @@ class DistanceTwoPointsTests(TestCase):
             expected = math.hypot(x2 - x1, y2 - y1)
             self.assertEqual(solution, _num(expected), problem)
             _assert_typeable(self, solution)
+
+    def test_points_always_differ(self):
+        # Regression: both points could be the same, giving distance 0.
+        random.seed(0)
+        gen = classic(LOCAL_GENERATORS["distance_two_points"])
+        for _ in range(SAMPLES):
+            problem, solution = gen()[:2]
+            m = self.PROBLEM.search(problem)
+            self.assertNotEqual((m.group("x1"), m.group("y1")),
+                                (m.group("x2"), m.group("y2")), problem)
+            self.assertGreater(float(solution), 0, problem)
+
+    def test_identical_draw_is_redrawn(self):
+        # Force the first four draws to name the same point twice.
+        draws = itertools.chain([3, 4, 3, 4], itertools.cycle([1, 2, 7, 9]))
+        gen = classic(LOCAL_GENERATORS["distance_two_points"])
+        with patch.object(lib_geometry_gen.random, "randint",
+                          side_effect=lambda lo, hi: next(draws)):
+            problem, solution = gen()[:2]
+        self.assertGreater(float(solution), 0, problem)
 
 
 class MidpointTests(TestCase):

@@ -49,6 +49,15 @@ def _dec(value):
     return num(value)
 
 
+def _dec_coef(value, body):
+    """``value`` (a short decimal) times ``body``, dropping a unit coefficient."""
+    if value == 1:
+        return body
+    if value == -1:
+        return f"-{body}"
+    return f"{_dec(value)}{body}"
+
+
 def _exact3(value):
     return (Fraction(value) * 1000).denominator == 1
 
@@ -688,7 +697,7 @@ def _euler_find_initial():
     terms = _join([t for t in (_coef(a, f"({x0})") if a else "", _coef(b, "y_0"), str(c) if c else "") if t])
     s.substitute(rf"{_dec(y1)} = y_0 + {_dec(h)}\left({terms}\right)",
                  text=f"Substitute $x_0 = {x0}$, $h = {_dec(h)}$ and the estimate, with $y_0 = f({x0})$ unknown.")
-    s.step("Collect the $y_0$ terms.", rf"{_dec(y1)} = {_dec(1 + h * b)}y_0 + {paren(_dec(rest))}")
+    s.step("Collect the $y_0$ terms.", rf"{_dec(y1)} = {_dec_coef(1 + h * b, 'y_0')} + {paren(_dec(rest))}")
     s.step("Solve for $y_0$.", rf"y_0 = \frac{{{_dec(y1)} - {paren(_dec(rest))}}}{{{_dec(1 + h * b)}}} = {y0}")
     s.answer(str(y0))
     return problem, str(y0), s.done(), []
@@ -722,7 +731,7 @@ def _logistic_model():
         a = b * M
         if a > 2 or not _exact3(a):
             continue
-        tex = rf"{_dec(a)}P - {_dec(b)}P^{{2}}"
+        tex = rf"{_dec_coef(a, 'P')} - {_dec(b)}P^{{2}}"
         rate = (lambda P, a=a, b=b: a * P - b * P * P)
         return form, (a, b), M, rate, tex
 
@@ -1028,8 +1037,9 @@ def _arc_exact():
         s.step("Integrate.", rf"L = \int_{{{a}}}^{{{b}}} \left(\frac{{x^{{2}}}}{{2}} + \frac{{1}}{{2x^{{2}}}}\right) dx = "
                rf"\left[\frac{{x^{{3}}}}{{6}} - \frac{{1}}{{2x}}\right]_{{{a}}}^{{{b}}} = {_ftex(L)}")
     else:
-        # [2, 3] would give 1175/144; keep the denominators small.
-        a, b = random.choice([(1, 2), (1, 3)])
+        # Only [1, 3] keeps the denominator small (92/9): [1, 2] gives 33/16
+        # and [2, 3] gives 1175/144.
+        a, b = 1, 3
         tex = r"\frac{x^{4}}{8} + \frac{1}{4x^{2}}"
         F = lambda x: Fraction(x ** 4, 8) - Fraction(1, 4 * x * x)  # noqa: E731
         L = F(b) - F(a)

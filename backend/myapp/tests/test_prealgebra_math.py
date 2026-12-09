@@ -810,3 +810,55 @@ class WordAnswerDropdownTests(TestCase):
                 self.assertIsNone(re.search(r"\b(Answer|Type) ", card["problem"]), card["problem"])
                 seen.add(card["solution"])
             self.assertEqual(seen, set(options), f"{name}[{variant}]")
+
+
+class NormalizeSciTieTests(TestCase):
+    """`_normalize_sci` rounds the exact mantissa half up (not banker's / float)."""
+
+    def test_half_up_tie(self):
+        from myapp.generators.prealgebra import _normalize_sci
+        self.assertEqual(_normalize_sci(Fraction(15625, 10000)), ("1.563", 0))
+        # The same tie at other powers of ten.
+        self.assertEqual(_normalize_sci(Fraction(15625, 100)), ("1.563", 2))
+        self.assertEqual(_normalize_sci(Fraction(15625, 10 ** 7)), ("1.563", -3))
+        # A whole mantissa keeps its ".0".
+        self.assertEqual(_normalize_sci(Fraction(5000)), ("5.0", 3))
+
+
+class SystemSolutionCountSynonymTests(TestCase):
+    """Typed synonyms of a system's solution count grade correct against their own
+    class and wrong against the others, through the deck's grading path
+    (answers.answer_matches over the solution and served alternatives)."""
+
+    def _accepts(self, card, typed):
+        from myapp.answers import answer_matches
+        return any(answer_matches(typed, s) for s in [card["solution"], *card["alternatives"]])
+
+    def test_synonyms(self):
+        import random
+        from types import SimpleNamespace
+
+        from myapp.generators.prealgebra import _SOLUTION_COUNT_SYNONYMS
+        from myapp.views.problems import _make_problem_for_topic
+
+        typed = {kind: (kind, *syns) for kind, syns in _SOLUTION_COUNT_SYNONYMS.items()}
+        # The forms the task names must be among them.
+        self.assertIn("infinitely many", typed["infinite"])
+        self.assertIn("no solution", typed["none"])
+        self.assertIn("exactly one", typed["one"])
+        self.assertIn("0", typed["none"])
+        self.assertIn("1", typed["one"])
+
+        topic = SimpleNamespace(id=1, generator_name="pre_system_solution_count")
+        random.seed(0)
+        cards = {}
+        for _ in range(200):
+            card = _make_problem_for_topic(topic, variant="classic")
+            cards.setdefault(card["solution"], card)
+        self.assertEqual(set(cards), set(typed))
+        for kind, card in cards.items():
+            for other, forms in typed.items():
+                for form in forms:
+                    for spelling in (form, form.upper(), f"  {form} "):
+                        self.assertEqual(self._accepts(card, spelling), other == kind,
+                                         f"{spelling!r} against a {kind!r} card")

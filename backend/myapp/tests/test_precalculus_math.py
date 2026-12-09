@@ -77,6 +77,27 @@ class LawOfCosinesSideTests(TestCase):
             self.assertAlmostEqual(stated, expected, places=3,
                                    msg=f"{problem!r} -> {solution!r}")
 
+    def test_answer_is_rounded_once_from_the_exact_value(self):
+        # Exact string comparison (no tolerance): the answer is the half-up 3dp
+        # rounding of sqrt(c^2) from the unrounded c^2, never sqrt(rounded c^2).
+        from myapp.generators._format import num
+        random.seed(0)
+        gen = classic(LOCAL_GENERATORS["pc_law_of_cosines_side"])
+        reused = 0
+        for _ in range(SAMPLES):
+            problem, solution, steps = gen()[:3]
+            m = self.PROBLEM.search(problem)
+            a, b, C = int(m.group("a")), int(m.group("b")), int(m.group("C"))
+            c_sq = a * a + b * b - 2 * a * b * math.cos(math.radians(C))
+            self.assertEqual(solution, f"${num(math.sqrt(c_sq))}$", problem)
+            if num(math.sqrt(float(num(c_sq)))) != num(math.sqrt(c_sq)):
+                reused += 1  # a sample where reusing rounded c^2 would show
+            # The square-root step takes the root of the unrounded expression.
+            root_step = steps[-2]["math"]
+            self.assertIn(r"\cos", root_step.split(r"\approx")[0], problem)
+            self.assertNotIn(rf"\sqrt{{{num(c_sq)}}}", root_step, problem)
+        self.assertGreater(reused, 0, "no sample distinguishes rounded reuse")
+
 
 class ObliqueTriangleAreaTests(TestCase):
     PROBLEM = re.compile(

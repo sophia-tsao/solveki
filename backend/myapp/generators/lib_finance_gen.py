@@ -286,7 +286,7 @@ def conditional_probability():
     count(B)`` and return it as a decimal probability in [0, 1].
     """
     b_count = random.randint(2, 50)
-    ab_count = random.randint(0, b_count)
+    ab_count = random.randint(1, b_count)  # >= 1, so the answer is never 0
     value = ab_count / b_count
     problem = (
         f"In a survey, ${b_count}$ people said they exercise, and of those, "
@@ -323,10 +323,13 @@ def binomial_distribution():
     ``C(n, k) * p^k * (1 - p)^(n - k)`` -- and return it as a decimal in [0, 1].
     The success probability is a clean two-decimal value.
     """
-    n = random.randint(1, 15)
-    k = random.randint(0, n)
-    p = random.randint(5, 95) / 100
-    value = math.comb(n, k) * p ** k * (1 - p) ** (n - k)
+    while True:
+        n = random.randint(1, 15)
+        k = random.randint(0, n)
+        p = random.randint(5, 95) / 100
+        value = math.comb(n, k) * p ** k * (1 - p) ** (n - k)
+        if value >= 0.0005:  # an answer that rounds to 0 is not worth asking
+            break
     problem = (
         f"On each of ${n}$ independent trials the probability of success is "
         f"${num(p)}$. What is the probability of exactly ${k}$ successes? "
