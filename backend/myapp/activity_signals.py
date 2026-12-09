@@ -1,4 +1,4 @@
-"""Unusual-activity signals: correct answers that came after leaving the page.
+"""Unusual-activity signals: correct answers that came after opening a side panel.
 
 The student's card reports raw page-focus measurements with each deck advance
 (frontend `cardFocus.js`): time the page was hidden, time it was visible but
@@ -13,7 +13,9 @@ Chrome, 2026-12):
   the page by roughly half inside an unchanged browser window. Chrome's other
   side panels look the same, only smaller; several are AI tools (Gemini, AI
   Mode), so they are fair to treat alike. That is a "panel open".
-- Switching tabs or apps hides the page (`hidden_ms`).
+- Switching tabs or apps hides the page (`hidden_ms`). Time away is recorded
+  but never makes a card unusual on its own: students leave the page for
+  plenty of innocent reasons, so only a panel opening counts.
 - Zooming changes the zoom level, and snapping or resizing the window changes
   the window itself, so neither counts as a panel open.
 - A second device (a phone camera pointed at the screen) leaves no trace.
@@ -36,10 +38,6 @@ PANEL_MIN_SHRINK = 0.15
 # ... starting within this long after the page lost focus (Lens: ~2s) ...
 PANEL_MAX_DELAY_MS = 4000
 # ... while the browser window and zoom level stayed the same.
-
-# A card also counts when the page was hidden or unfocused for this long in
-# total before the answer.
-AWAY_MIN_MS = 10_000
 
 # A deck's day is flagged once at least this many correct answers were
 # unusual, making up at least this share of the day's graded cards.
@@ -115,15 +113,16 @@ def count_panel_opens(focus):
 
 
 def is_unusual_card(focus, outcome, panel_opens=None):
-    """True for a correct answer that came after a panel opened or a long time away.
+    """True for a correct answer that came after a browser side panel opened.
 
+    Time away from the page (hidden or unfocused) doesn't count on its own.
     Wrong answers are never unusual: whatever the student did didn't help.
     """
     if outcome not in _CORRECT:
         return False
     if panel_opens is None:
         panel_opens = count_panel_opens(focus)
-    return panel_opens >= 1 or focus["hidden_ms"] + focus["blur_ms"] >= AWAY_MIN_MS
+    return panel_opens >= 1
 
 
 def card_signals(raw_focus, outcome):

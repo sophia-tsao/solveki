@@ -366,8 +366,8 @@ def _attention_items(request, student_ids, class_id, today, now, week, assignmen
             "_rank": (spot["accuracy"], 0),
         })
 
-    # Correct answers that came after leaving the page or opening a browser side
-    # panel (see activity_signals). Worded for the teacher as a prompt to check
+    # Correct answers that came after opening a browser side panel (see
+    # activity_signals). Worded for the teacher as a prompt to check
     # in, never as a finding; one item per student, summed over the window.
     flags = _activity_flags(teacher, ids, today, UNUSUAL_DAYS)
     for sid, rows in flags.items():
@@ -428,8 +428,8 @@ def _check_in_note(rows):
     else:
         when = f" over {len(rows)} days (latest {_short_date(rows[0]['date'])})"
     return (
-        f"{unusual} of {graded} answers were correct right after leaving the page "
-        f"or opening a browser side panel{when}. {CHECK_IN_CAVEAT}"
+        f"{unusual} of {graded} answers were correct right after opening a "
+        f"browser side panel{when}. {CHECK_IN_CAVEAT}"
     )
 
 
