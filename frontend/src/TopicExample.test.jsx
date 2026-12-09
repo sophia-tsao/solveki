@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, fireEvent, act, waitFor } from '@testing-library/react';
+import { screen, fireEvent, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithClient } from './test-utils.jsx';
 import TopicExample from './TopicExample.jsx';
@@ -47,6 +47,7 @@ describe('TopicExample', () => {
     expect(await screen.findByText(/Find the GCD of/)).toBeInTheDocument();
     expect(dialog).toHaveTextContent('Answer: 6');
     expect(screen.getByText('List the factors of each number.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Another example' })).not.toBeInTheDocument();
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
   });
 
@@ -73,16 +74,6 @@ describe('TopicExample', () => {
     await userEvent.click(trigger);
     await userEvent.click(await screen.findByRole('button', { name: 'Close example' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  });
-
-  it('draws a new example on "Another example"', async () => {
-    const { trigger } = setup();
-    await userEvent.click(trigger);
-    await screen.findByText(/Find the GCD of/);
-    respond({ ...EXAMPLE, problem: 'Find the GCD of $8$ and $20$.', solution: '4' });
-    await userEvent.click(screen.getByRole('button', { name: 'Another example' }));
-    await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('Answer: 4'));
-    expect(apiFetch).toHaveBeenCalledTimes(2);
   });
 
   it('says so when the topic has no example', async () => {
