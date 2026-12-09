@@ -38,7 +38,7 @@ function getJson(path) {
 }
 
 // What needs the teacher's attention about this student, named specifically.
-function Alerts({ assignments, activity }) {
+function Alerts({ assignments, activity, checkIns = [] }) {
   const overdue = assignments.filter((a) => a.overdue);
   const needsHelp = assignments.filter((a) => a.max_reached);
   const items = [];
@@ -64,6 +64,10 @@ function Alerts({ assignments, activity }) {
       detail: last ? `Last practiced ${fmtShortDate(last.date)}` : `No practice in the last ${activity.days.length} days`,
     });
   }
+  checkIns.forEach((c, i) => {
+    // Server-written wording (see `_check_in_note` in teacher.py).
+    items.push({ key: `note-${i}`, tone: 'info', icon: '◎', title: c.headline, detail: c.note });
+  });
   if (items.length === 0) return null;
   return (
     <section className="teacher-box sd-alerts" role="status" aria-label="Needs attention">
@@ -291,7 +295,7 @@ function StudentDetail({ studentId, classId = null, onOpenAssignment, onOpenClas
         )}
       />
 
-      <Alerts assignments={assignments} activity={activity} />
+      <Alerts assignments={assignments} activity={activity} checkIns={data.check_ins ?? []} />
       {activity && <PracticeTiles activity={activity} benchmarks={benchmarks} />}
 
       <div className="home-grid even">

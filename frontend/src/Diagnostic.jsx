@@ -45,7 +45,7 @@ const TOTAL_STEPS = PROFILE_STEPS + CALIBRATION_PROBLEMS; // the diagnostic is 5
 // myapp/answers.py), against the solution or any of its `alternatives` (the
 // same answer with rounded numbers truncated instead). Keyed by the problem in
 // the parent, so it remounts (resetting attempts) for each question.
-function CalibrationCard({ problem, solution, alternatives = [], onResolve }) {
+function CalibrationCard({ problem, solution, alternatives = [], choices = null, onResolve }) {
   const MAX_ATTEMPTS = 2;
   const [attempt, setAttempt] = useState(1);
   const [response, setResponse] = useState('');
@@ -94,14 +94,29 @@ function CalibrationCard({ problem, solution, alternatives = [], onResolve }) {
       <span className="diagnostic-attempt">Attempt {attempt} of {MAX_ATTEMPTS}</span>
       <div className="math-problem-display diagnostic-problem">{renderMixedLatex(problem)}</div>
       <div style={{ width: '100%', display: 'flex', gap: '8px' }}>
-        <input
-          ref={inputRef}
-          className={`math-problem-input${wrong ? ' incorrect' : ''}`}
-          value={response}
-          onChange={(e) => setResponse(e.target.value)}
-          onKeyPress={onKey}
-          aria-label="Your answer"
-        />
+        {choices?.length ? (
+          // A worded answer from a fixed set is picked, not typed.
+          <select
+            ref={inputRef}
+            className={`math-problem-input math-problem-select${wrong ? ' incorrect' : ''}`}
+            value={response}
+            onChange={(e) => setResponse(e.target.value)}
+            onKeyDown={onKey}
+            aria-label="Your answer"
+          >
+            <option value="" disabled>Choose an answer</option>
+            {choices.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
+          </select>
+        ) : (
+          <input
+            ref={inputRef}
+            className={`math-problem-input${wrong ? ' incorrect' : ''}`}
+            value={response}
+            onChange={(e) => setResponse(e.target.value)}
+            onKeyPress={onKey}
+            aria-label="Your answer"
+          />
+        )}
         <button
           className={`math-problem-submit${wrong ? ' math-problem-submit-incorrect' : ''}`}
           onClick={submit}
@@ -368,6 +383,7 @@ function Diagnostic({ onNavigate, userId }) {
           problem={problems[problemIndex].problem}
           solution={problems[problemIndex].solution}
           alternatives={problems[problemIndex].alternatives}
+          choices={problems[problemIndex].choices}
           onResolve={handleResolve}
         />
       )}

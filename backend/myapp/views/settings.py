@@ -24,6 +24,8 @@ def _serialize_settings(settings):
         "questions_per_day": settings.questions_per_day,
         "role": settings.role,
         "role_chosen": settings.role_chosen,
+        # "degrees"/"radians" as last picked on a card, or "" for none yet.
+        "angle_unit": settings.angle_unit,
         # What a user quotes to support instead of a name or email.
         "support_id": settings.user_id,
     }
@@ -53,6 +55,12 @@ def settings_view(request):
                     status=400,
                 )
             settings.questions_per_day = count
+        if "angle_unit" in body:
+            if body["angle_unit"] not in ("", "degrees", "radians"):
+                return JsonResponse(
+                    {"error": "angle_unit must be 'degrees', 'radians', or ''"}, status=400,
+                )
+            settings.angle_unit = body["angle_unit"]
         settings.save()
         logger.info(
             "User %s updated settings (language=%s, questions_per_day=%d)",

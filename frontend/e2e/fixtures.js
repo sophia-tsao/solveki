@@ -59,6 +59,23 @@ export async function answerProblem(page, { correct = true } = {}) {
     if (!res.ok()) throw new Error(`test-solution failed (${res.status()})`);
     ({ solution: value } = await res.json());
   }
-  await input.fill(value);
+  await fillAnswer(input, value);
   await page.locator('.math-problem-submit').click();
+}
+
+// Put `value` in the answer box. A plain <input> (or the dropdown's <select>)
+// takes it directly. The MathLive <math-field> is filled the way an edit would:
+// set its content and fire `input`, which MathAnswerField turns into the
+// submitted text. Plain answers such as "6*sqrt(2)" or "x >= 5" pass through
+// that conversion unchanged.
+export async function fillAnswer(input, value) {
+  const tag = await input.evaluate((el) => el.tagName.toLowerCase());
+  if (tag !== 'math-field') {
+    await input.fill(value);
+    return;
+  }
+  await input.evaluate((el, v) => {
+    el.value = v;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }, value);
 }

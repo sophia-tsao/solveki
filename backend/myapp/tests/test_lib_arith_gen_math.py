@@ -166,3 +166,32 @@ class FactorialTests(_Case):
             for k in range(2, n + 1):
                 value *= k
             self.assertEqual(solution, str(value), problem)
+
+
+# ------------------------------ word answers are dropdowns ------------------------------
+
+class WordAnswerDropdownTests(TestCase):
+    """Word answers are served as a fixed dropdown, and the solution is one of its options."""
+
+    CASES = [
+        ("is_prime", "classic", ("yes", "no")),
+        ("is_composite", "classic", ("yes", "no")),
+    ]
+
+    def test_cards_are_dropdowns(self):
+        import random
+        import re
+        from types import SimpleNamespace
+
+        from myapp.views.problems import _make_problem_for_topic
+
+        for name, variant, options in self.CASES:
+            random.seed(0)
+            seen = set()
+            for _ in range(200):
+                card = _make_problem_for_topic(SimpleNamespace(id=1, generator_name=name), variant=variant)
+                self.assertEqual(card["choices"], list(options), card["problem"])
+                self.assertIn(card["solution"], options, card["problem"])
+                self.assertIsNone(re.search(r"\b(Answer|Type) ", card["problem"]), card["problem"])
+                seen.add(card["solution"])
+            self.assertEqual(seen, set(options), f"{name}[{variant}]")

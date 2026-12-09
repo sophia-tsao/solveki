@@ -13,13 +13,14 @@ from fractions import Fraction
 
 from ._format import frac_from, num
 from ._steps import Steps, paren, tex_frac
-from . import calculus as calc, lib_algebra_extra_gen, lib_seqstats_gen
+from . import _accept as accept, calculus as calc, lib_algebra_extra_gen, lib_seqstats_gen
 from .calculus import _ftex, _poly_deriv, _poly_eval, _poly_tex
 from .prealgebra_variants import _table
 
 _FRACTION_HINT = "Express your answer as a fraction in the form a/b, or an integer."
 _ROUND = "Round your answer to the nearest thousandth."
 _ROUNDED = "Rounded to the nearest thousandth, the answer is"
+_OVER_UNDER = ("overestimate", "underestimate")
 
 
 def _nonzero(lo, hi):
@@ -575,14 +576,15 @@ def _riemann_over_under():
     over = (inc and not left) or (not inc and left)
     problem = (
         f"$f$ is {'increasing' if inc else 'decreasing'} on $[a, b]$. Is a {'left' if left else 'right'} Riemann sum an "
-        "overestimate or an underestimate of $\\int_a^b f(x)\\,dx$? Answer overestimate or underestimate."
+        "overestimate or an underestimate of $\\int_a^b f(x)\\,dx$?"
     )
-    answer = "overestimate" if over else "underestimate"
+    forms = accept.choice("overestimate" if over else "underestimate", _OVER_UNDER)
+    answer = forms[0]
     s = Steps()
     s.step(f"On each subinterval the {'left' if left else 'right'} endpoint is the {'lowest' if (inc == left) else 'highest'} "
            "point, so each rectangle is " + ("above" if over else "below") + " the curve.")
     s.answer(answer)
-    return problem, answer, s.done()
+    return problem, answer, s.done(), forms[1:]
 
 
 @calc.calc_trapezoidal_rule.variant("from_table")
@@ -676,13 +678,14 @@ def _motion_speeding_up():
         pos = _rand_poly(3)
         v = _poly_eval(_poly_deriv(pos), t)
         acc = _poly_eval(_poly_deriv(_poly_deriv(pos)), t)
-    answer = "yes" if v * acc > 0 else "no"
-    problem = f"A particle's position is $s(t) = {_poly_tex(pos, 't')}$. Is it speeding up at $t = {t}$? Answer yes or no."
+    forms = accept.yes_no(v * acc > 0)
+    answer = forms[0]
+    problem = f"A particle's position is $s(t) = {_poly_tex(pos, 't')}$. Is it speeding up at $t = {t}$?"
     s = Steps()
     s.step("Find velocity and acceleration there.", f"v({t}) = {v}, \\quad a({t}) = {acc}")
     s.step("It speeds up exactly when they have the same sign.")
     s.answer(answer)
-    return problem, answer, s.done()
+    return problem, answer, s.done(), forms[1:]
 
 
 @calc.calc_related_rates.variant("new_contexts")

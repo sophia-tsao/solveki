@@ -27,6 +27,8 @@ import functools
 import inspect
 import random
 
+from ._angles import note_variant
+
 CLASSIC = "classic"
 # The familiar question stays the most common one: each new variant is weight 1.
 CLASSIC_WEIGHT = 2
@@ -54,6 +56,8 @@ def with_variants(fn):
                 weights = [variants[name][1] for name in names]
                 variant = random.choices(names, weights)[0]
         chosen, _ = variants[variant]  # KeyError for an unknown variant
+        # So switching the card's angle unit can regenerate this same type.
+        note_variant(variant)
         return chosen(**_accepted(chosen, params))
 
     def add_variant(name, weight=1):

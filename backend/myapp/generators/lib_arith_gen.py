@@ -15,6 +15,7 @@ spelled out in the problem, because grading is an exact match.
 import math
 import random
 
+from . import _accept as accept
 from ._registry import register
 from ._steps import Steps, paren, tex_frac
 from ._variants import with_variants
@@ -479,19 +480,20 @@ def is_prime(min_val=2, max_val=100):
 
     | Ex. Problem | Ex. Solution |
     | --- | --- |
-    | Is $91$ a prime number? Answer yes or no. | no |
+    | Is $91$ a prime number? | no |
 
     Grade 4 review. A prime has exactly two factors, 1 and itself; the steps
     show a factor, or the divisibility checks up to the square root.
     """
     n = random.randint(min_val, max_val)
-    problem = f"Is ${n}$ a prime number? Answer yes or no."
+    problem = f"Is ${n}$ a prime number?"
     s = Steps()
     s.step(f"A prime number has exactly two factors: $1$ and itself. "
            f"To decide, look for any other number that divides ${n}$ evenly.")
-    solution = "yes" if _primality_steps(s, n) else "no"
+    forms = accept.yes_no(_primality_steps(s, n))
+    solution = forms[0]
     s.answer(solution)
-    return problem, solution, s.done()
+    return problem, solution, s.done(), forms[1:]
 
 
 @register
@@ -501,19 +503,20 @@ def is_composite(min_val=2, max_val=100):
 
     | Ex. Problem | Ex. Solution |
     | --- | --- |
-    | Is $91$ a composite number? Answer yes or no. | yes |
+    | Is $91$ a composite number? | yes |
 
     Grade 4 review. A composite number has a factor other than 1 and itself;
     the steps show one, or the divisibility checks up to the square root.
     """
     n = random.randint(min_val, max_val)
-    problem = f"Is ${n}$ a composite number? Answer yes or no."
+    problem = f"Is ${n}$ a composite number?"
     s = Steps()
     s.step("A composite number has at least one factor other than $1$ and itself. "
            f"Look for a number that divides ${n}$ evenly.")
-    solution = "no" if _primality_steps(s, n) else "yes"
+    forms = accept.yes_no(not _primality_steps(s, n))
+    solution = forms[0]
     s.answer(solution)
-    return problem, solution, s.done()
+    return problem, solution, s.done(), forms[1:]
 
 
 def _scale(n, d, k):

@@ -28,6 +28,13 @@ worked example:
   "Rounded to the nearest thousandth, the answer is $12.566$.").
 - Special branches (e.g. "no solution") get their own steps explaining why.
 
+Every correct way to type the answer must be accepted. The grader already
+ignores spacing and case and compares numbers by value (0.5 is 1/2), but other
+equivalent spellings ("x > 2" for "(2, inf)", a list in any order, "infinity",
+a synonym like "hole" for "removable") must be listed as an optional fourth
+return value, ``(problem, solution, steps, accepted)``, built with the helpers
+in ``_accept.py``. Never list a wrong or vaguer answer.
+
 Preview the wording with ``python manage.py preview_steps <generator_name>``.
 """
 from ._registry import LOCAL_GENERATORS, register  # noqa: F401
@@ -80,6 +87,17 @@ from . import (  # noqa: F401,E402
     ap_precalc_variants,
     calculus_variants,
     arithmetic_variants,
+)
+
+# AP Calculus topics added to close the AP CED gaps (AB and BC, one course).
+# Imported after `calculus_variants`: calculus_derivatives also attaches
+# question types to the Chain Rule topic.
+from . import (  # noqa: F401,E402
+    calculus_limits,
+    calculus_derivatives,
+    calculus_applications,
+    calculus_integrals,
+    calculus_bc,
 )
 
 __all__ = ["LOCAL_GENERATORS", "register"]

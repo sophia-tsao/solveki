@@ -1,7 +1,7 @@
 """Math-correctness tests for the AP Precalculus Unit 4 generators.
 
-Covers parametric functions, implicit curves, conics, vector-valued functions,
-and matrices (``ap_precalc_matrices``). Each test parses the generated problem,
+Covers parametric functions, implicit curves, conics and vector-valued
+functions (``ap_precalc_matrices``). Each test parses the generated problem,
 recomputes the answer independently, and asserts the stated solution matches,
 over many random samples under a fixed seed.
 """
@@ -49,13 +49,6 @@ def _general(text):
         else:
             out[""] = out.get("", 0) + int(m.group(4))
     return out
-
-
-def _matrices(problem):
-    """Every 2x2 ``bmatrix`` in the problem, as integer rows."""
-    found = re.findall(r"\\begin\{bmatrix\} (-?\d+) & (-?\d+) \\\\ (-?\d+) & (-?\d+) "
-                       r"\\end\{bmatrix\}", problem)
-    return [[[int(a), int(b)], [int(c), int(d)]] for a, b, c, d in found]
 
 
 def _pair(solution):
@@ -280,95 +273,29 @@ class VectorValuedTests(_Base):
                 self.assertAlmostEqual(float(solution), math.hypot(dx, dy), delta=0.0006)
 
 
-class InverseMatrixEntryTests(_Base):
-    name = "pc_inverse_matrix_entry"
+# ------------------------------ word answers are dropdowns ------------------------------
 
-    def test_answers(self):
-        for problem, solution in self.samples():
-            (a, b), (c, d) = _matrices(problem)[0]
-            i, j = map(int, re.search(r"row (\d), column (\d)", problem).groups())
-            det = a * d - b * c
-            self.assertNotEqual(det, 0)
-            inv = [[Fraction(d, det), Fraction(-b, det)], [Fraction(-c, det), Fraction(a, det)]]
-            # Check A * A^-1 = I, then the requested entry.
-            for r in range(2):
-                for s in range(2):
-                    self.assertEqual(sum([[a, b], [c, d]][r][k] * inv[k][s] for k in range(2)),
-                                     int(r == s))
-            self.assertEqual(Fraction(solution), inv[i - 1][j - 1], problem)
+class WordAnswerDropdownTests(SimpleTestCase):
+    """Word answers are served as a fixed dropdown, and the solution is one of its options."""
 
+    CASES = [
+        ("pc_classify_conic", "classic", ("circle", "ellipse", "parabola", "hyperbola")),
+    ]
 
-class MatrixTransformPointTests(_Base):
-    name = "pc_matrix_transform_point"
+    def test_cards_are_dropdowns(self):
+        import random
+        import re
+        from types import SimpleNamespace
 
-    def test_answers(self):
-        for problem, solution in self.samples():
-            point = tuple(map(int, re.search(r"point \$\((-?\d+), (-?\d+)\)\$", problem).groups()))
-            mats = _matrices(problem)
-            m = mats[0] if mats else _named_matrix(problem.split(" is ", 1)[1].split(". Find")[0])
-            self.assertEqual(_pair(solution), _mv(m, point), problem)
+        from myapp.views.problems import _make_problem_for_topic
 
-    def test_named_rotation_geometry(self):
-        """The named matrices really rotate/reflect: check against trig."""
-        x, y = 3, 1
-        for key, deg in (("counterclockwise rotation of $90^\\circ$", 90),
-                         ("rotation of $180^\\circ$", 180),
-                         ("clockwise rotation of $90^\\circ$", -90)):
-            th = math.radians(deg)
-            expected = (x * math.cos(th) - y * math.sin(th), x * math.sin(th) + y * math.cos(th))
-            got = _mv(_NAMED[key], (x, y))
-            self.assertAlmostEqual(got[0], expected[0])
-            self.assertAlmostEqual(got[1], expected[1])
-
-
-class MatrixCompositionTests(_Base):
-    name = "pc_matrix_composition"
-
-    def test_answers(self):
-        for problem, solution in self.samples():
-            mats = _matrices(problem)
-            if "area" in problem or "scale areas" in problem:
-                (a, b), (c, d) = mats[0]
-                det = abs(a * d - b * c)
-                self.assertNotEqual(det, 0)
-                area = re.search(r"with area \$(\d+)\$", problem)
-                expected = det * int(area.group(1)) if area else det
-                self.assertEqual(solution, str(expected), problem)
-            elif "Find $P$" in problem:
-                image = tuple(map(int, re.search(r"to \$\((-?\d+), (-?\d+)\)\$",
-                                                 problem).groups()))
-                p = _pair(solution)
-                self.assertEqual(_mv(mats[0], p), image, problem)
-            else:
-                point = tuple(map(int, re.search(r"point \$\((-?\d+), (-?\d+)\)\$",
-                                                 problem).groups()))
-                if mats:
-                    first, second = mats
-                else:
-                    m = re.search(r"transformed by (.+?), and the result is then transformed "
-                                  r"by (.+?)\. Find", problem)
-                    first, second = _named_matrix(m.group(1)), _named_matrix(m.group(2))
-                self.assertEqual(_pair(solution), _mv(second, _mv(first, point)), problem)
-
-
-class MarkovTransitionTests(_Base):
-    name = "pc_markov_transition"
-    PATTERN = re.compile(
-        r"\$(?P<stay>\d+)\\%\$ of the \w+ at (?P<s1>.+?) stay there.*?"
-        r"\$(?P<switch>\d+)\\%\$ of the \w+ at (?P<s2>.+?) move to.*?"
-        r"has \$(?P<n1>\d+)\$ \w+ and .+? has \$(?P<n2>\d+)\$\. "
-        r"How many \w+ will be at (?P<target>.+?) after (?P<k>\d) ")
-
-    def test_answers(self):
-        for problem, solution in self.samples():
-            m = self.PATTERN.search(problem)
-            self.assertIsNotNone(m, problem)
-            stay, switch = Fraction(int(m["stay"]), 100), Fraction(int(m["switch"]), 100)
-            a, b = Fraction(int(m["n1"])), Fraction(int(m["n2"]))
-            for _ in range(int(m["k"])):
-                # Simulate people moving rather than multiplying a matrix.
-                a, b = a * stay + b * switch, a * (1 - stay) + b * (1 - switch)
-            self.assertEqual(a + b, int(m["n1"]) + int(m["n2"]))  # nobody lost
-            expected = a if m["target"] == m["s1"] else b
-            self.assertEqual(expected.denominator, 1)
-            self.assertEqual(solution, str(expected), problem)
+        for name, variant, options in self.CASES:
+            random.seed(0)
+            seen = set()
+            for _ in range(200):
+                card = _make_problem_for_topic(SimpleNamespace(id=1, generator_name=name), variant=variant)
+                self.assertEqual(card["choices"], list(options), card["problem"])
+                self.assertIn(card["solution"], options, card["problem"])
+                self.assertIsNone(re.search(r"\b(Answer|Type) ", card["problem"]), card["problem"])
+                seen.add(card["solution"])
+            self.assertEqual(seen, set(options), f"{name}[{variant}]")

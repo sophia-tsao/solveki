@@ -36,7 +36,7 @@ class _Base(SimpleTestCase):
         random.seed(0)
         gen = LOCAL_GENERATORS[name or self.name]
         for _ in range(SAMPLES):
-            problem, solution, _steps = gen(variant=self.variant)
+            problem, solution, _steps = gen(variant=self.variant)[:3]
             yield problem, solution.replace("$", "").strip()
 
     def search(self, pattern, problem):
@@ -868,3 +868,276 @@ class ProjectionZero(_Base):
             b1, b2 = map(int, self.search(r"onto \$\\langle " + INT + ", " + INT + r" \\rangle\$", problem).groups())
             k = int(solution)
             self.assertEqual(a1 * b1 + k * b2, 0, problem)
+
+
+# --- Radian mode ---------------------------------------------------------------------
+# The variants that can be served in either angle unit, served in the other one
+# (see generators/_angles.py): parse that problem, recompute, check.
+
+RAD_SAMPLES = 400
+# A radian angle as a problem writes it: an exact multiple of pi.
+PI = r"(-?\\frac\{\d*\\pi\}\{\d+\}|-?\d*\\pi|0)"
+
+
+def pi_value(tex):
+    """The value of a LaTeX multiple of pi: ``\\frac{5\\pi}{6}``, ``-\\pi``, ``3\\pi``, ``0``."""
+    sign = -1 if tex.startswith("-") else 1
+    tex = tex.lstrip("-")
+    m = re.fullmatch(r"\\frac\{(\d*)\\pi\}\{(\d+)\}", tex)
+    if m:
+        return sign * int(m[1] or 1) * math.pi / int(m[2])
+    m = re.fullmatch(r"(\d*)\\pi", tex)
+    if m:
+        return sign * int(m[1] or 1) * math.pi
+    return sign * float(tex)
+
+
+class _RadBase(_Base):
+    unit = "radians"
+
+    def samples(self, name=None):
+        from myapp.generators._angles import angle_units
+        random.seed(0)
+        gen = LOCAL_GENERATORS[name or self.name]
+        for _ in range(RAD_SAMPLES):
+            with angle_units(self.unit) as record:
+                problem, solution, steps = gen(variant=self.variant)[:3]
+            self.assertEqual(record["used"], self.unit, problem)
+            if self.unit == "radians":
+                self.assertNotIn("circ", problem)
+            solution = solution.replace("$", "").strip()
+            self.assertIn(solution, steps[-1]["text"], problem)
+            yield problem, solution
+
+
+class RadSinesAmbiguousCase(_RadBase):
+    name, variant = "pc_law_of_sines", "ambiguous_case"
+
+    def test(self):
+        seen = set()
+        for problem, solution in self.samples():
+            A, a, b = self.search(r"angle \$A = " + NUM + r"\$ radians, side \$a = (\d+)\$.*side \$b = (\d+)\$",
+                                  problem).groups()
+            A, a, b = float(A), int(a), int(b)
+            sb = b * math.sin(A) / a
+            count = 0
+            if sb <= 1:
+                for B in {math.asin(sb), math.pi - math.asin(sb)}:
+                    if A + B < math.pi - 1e-9 and B > 1e-9:
+                        count += 1
+            self.assertEqual(int(solution), count, problem)
+            seen.add(count)
+        self.assertEqual(seen, {0, 1, 2})
+
+
+class RadCosinesAngleFromSides(_RadBase):
+    name, variant = "pc_law_of_cosines_side", "angle_from_sides"
+
+    def test(self):
+        for problem, solution in self.samples():
+            self.assertIn("in radians", problem)
+            a, b, c = map(int, self.search(r"\$a = (\d+)\$, \$b = (\d+)\$, and \$c = (\d+)\$", problem).groups())
+            x = (b * b + a * a - c * c) / (2 * a)
+            y = math.sqrt(max(0, b * b - x * x))
+            self.close(solution, math.atan2(y, x), problem)
+
+
+class RadObliqueSideFromArea(_RadBase):
+    name, variant = "pc_oblique_triangle_area", "side_from_area"
+
+    def test(self):
+        for problem, solution in self.samples():
+            a, C, area = self.search(r"sides \$a = (\d+)\$ and \$b\$ with included angle \$C = " + PI
+                                     + r"\$\. Its area is \$" + NUM + r"\$", problem).groups()
+            self.assertAlmostEqual(0.5 * int(a) * int(solution) * math.sin(pi_value(C)), float(area), places=9)
+
+
+class RadInverseRangeRestriction(_RadBase):
+    name, variant = "pc_inverse_trig", "range_restriction"
+
+    def test(self):
+        f = {"sin": (math.sin, math.asin), "cos": (math.cos, math.acos), "tan": (math.tan, math.atan)}
+        for problem, solution in self.samples():
+            kind, t = self.search(r"\\arc(sin|cos|tan)\\left\(\\\w+ " + PI + r"\\right\)\$ in radians", problem).groups()
+            fwd, inv = f[kind]
+            self.close(solution, inv(fwd(pi_value(t))), problem)
+
+
+def _eval_trig(expr):
+    """Evaluate the sin/cos products of pi multiples the identity variants write."""
+    py = re.sub(r"\\left\((.+?)\\right\)", lambda m: f"({pi_value(m[1])})", expr)
+    py = re.sub(r"\\(sin|cos)\^2 ?(\([^)]*\))", r"math.\1\2**2", py)
+    py = re.sub(r"\\(sin|cos) ?(\([^)]*\))", r"math.\1\2", py)
+    py = py.replace(" ", "").replace(")math", ")*math").replace("2math", "2*math")
+    return eval(py, {"math": math})  # noqa: S307 - test-only, generated input
+
+
+class RadDoubleAngleRecognize(_RadBase):
+    name, variant = "pc_double_angle", "recognize_identity"
+
+    def test(self):
+        for problem, solution in self.samples():
+            expr = self.search(r"Evaluate \$([^$]+)\$", problem)[1]
+            self.assertAlmostEqual(float(frac(solution)), _eval_trig(expr), places=9, msg=problem)
+
+
+class RadSumDifferenceRecognize(_RadBase):
+    name, variant = "pc_sum_difference_values", "recognize_identity"
+
+    def test(self):
+        for problem, solution in self.samples():
+            expr = self.search(r"Evaluate \$([^$]+)\$", problem)[1]
+            self.assertAlmostEqual(float(frac(solution)), _eval_trig(expr), places=9, msg=problem)
+
+
+class RadHalfAngleExact(_RadBase):
+    name, variant = "pc_half_angle_values", "exact_from_triple"
+
+    def test(self):
+        for problem, solution in self.samples():
+            self.assertIn(r"between $0$ and $\pi$", problem)
+            c = float(frac(self.search(r"\\cos\\theta = " + FRAC + r"\$", problem)[1]))
+            func = self.search(r"Find \$\\(sin|cos)\\frac", problem)[1]
+            theta = math.acos(c)
+            value = math.sin(theta / 2) if func == "sin" else math.cos(theta / 2)
+            self.assertAlmostEqual(float(frac(solution)), value, places=9, msg=problem)
+
+
+class RadTrigCountSolutions(_RadBase):
+    name, variant = "pc_solve_trig_equation", "count_solutions"
+
+    def test(self):
+        for problem, solution in self.samples():
+            self.assertIn(r"[0, 2\pi)", problem)
+            func, k, v = self.search(r"\$\\(sin|cos|tan)\((\d*)x\) = (.+?)\$ have", problem).groups()
+            target = TrigCountSolutions.VALUES[v]
+            xs = {round(x, 4) for x in solutions_in_circle(func, target, int(k or 1))}
+            self.assertEqual(int(solution), len(xs), problem)
+
+
+class RadPolarNegativeRadius(_RadBase):
+    name, variant = "pc_polar_to_rectangular", "negative_radius"
+
+    def test(self):
+        for problem, solution in self.samples():
+            r, t = self.search(r"\(r, \\theta\) = \(" + INT + ", " + PI + r"\)", problem).groups()
+            z = cmath.rect(int(r), pi_value(t))
+            x, y = map(float, re.fullmatch(r"\((-?[\d.]+), (-?[\d.]+)\)", solution).groups())
+            self.assertAlmostEqual(x, z.real, delta=TOL)
+            self.assertAlmostEqual(y, z.imag, delta=TOL)
+
+
+class RadRectangularAngleByQuadrant(_RadBase):
+    name, variant = "pc_rectangular_to_polar", "angle_by_quadrant"
+
+    def test(self):
+        for problem, solution in self.samples():
+            x, y = map(int, self.search(r"point \$\(" + INT + ", " + INT + r"\)\$", problem).groups())
+            self.close(solution, cmath.phase(complex(x, y)) % (2 * math.pi), problem)
+
+
+class RadSinesFindAngle(_RadBase):
+    name, variant = "pc_law_of_sines", "find_angle"
+
+    def test(self):
+        for problem, solution in self.samples():
+            A, a, b = self.search(r"angle \$A = " + NUM + r"\$ radians, side \$a = (\d+)\$, and side \$b = (\d+)\$",
+                                  problem).groups()
+            self.close(solution, math.asin(int(b) * math.sin(float(A)) / int(a)), problem)
+
+
+class RadObliqueAngleFromArea(_RadBase):
+    name, variant = "pc_oblique_triangle_area", "angle_from_area"
+
+    def test(self):
+        for problem, solution in self.samples():
+            a, b, area = self.search(r"sides \$(\d+)\$ and \$(\d+)\$ with.*area is \$" + NUM, problem).groups()
+            self.close(solution, math.asin(min(1, 2 * float(area) / (int(a) * int(b)))), problem)
+
+
+class RadTrigSumOfSolutions(_RadBase):
+    name, variant = "pc_solve_trig_equation", "sum_of_solutions"
+
+    def test(self):
+        for problem, solution in self.samples():
+            func, v = self.search(r"\$\\(sin|cos|tan) x = (.+?)\$ for", problem).groups()
+            sols = {round(x, 6) for x in solutions_in_circle(func, TRIG_VALUES[v])}
+            self.assertAlmostEqual(float(solution), math.radians(sum(sols)), delta=0.002, msg=problem)
+
+
+class RadTrigSmallestMultipleAngle(_RadBase):
+    name, variant = "pc_solve_trig_equation", "smallest_multiple_angle"
+
+    def test(self):
+        for problem, solution in self.samples():
+            self.assertIn("in radians", problem)
+            func, k, v = self.search(r"\$\\(sin|cos|tan)\((\d+)x\) = (.+?)\$", problem).groups()
+            sols = [x for x in {round(x, 6) for x in solutions_in_circle(func, TRIG_VALUES[v], int(k))} if x > 1e-9]
+            self.assertAlmostEqual(float(solution), math.radians(min(sols)), delta=0.001, msg=problem)
+
+
+class RadPolarEquivalentNegative(_RadBase):
+    name, variant = "pc_polar_to_rectangular", "equivalent_with_negative_r"
+
+    def test(self):
+        for problem, solution in self.samples():
+            r, t = self.search(r"point \$\((\d+), " + PI + r"\)\$", problem).groups()
+            theta = float(solution)
+            self.assertTrue(0 <= theta < 2 * math.pi)
+            a = cmath.rect(int(r), pi_value(t))
+            b = cmath.rect(-int(r), theta)
+            self.assertAlmostEqual(abs(a - b), 0, delta=0.01 * int(r))
+
+
+class RadUnitCircleCoterminal(_RadBase):
+    name, variant = "pc_unit_circle_sin", "coterminal"
+
+    def test(self):
+        for problem, solution in self.samples():
+            angle = self.search(r"\\sin\\left\(" + PI + r"\\right\)", problem)[1]
+            self.close(solution, math.sin(pi_value(angle)), problem)
+
+
+class DegUnitCircleAngleFromValue(_RadBase):
+    """The one natively-radian variant, served in degrees."""
+    name, variant, unit = "pc_unit_circle_cos", "angle_from_value", "degrees"
+
+    def test(self):
+        for problem, solution in self.samples():
+            sign = self.search(r"\\sin\\theta (<|>) 0", problem)[1]
+            cos_tex = self.search(r"\\cos\\theta = (.+?)\$", problem)[1]
+            want = {r"\frac{\sqrt{3}}{2}": math.sqrt(3) / 2, r"\frac{\sqrt{2}}{2}": math.sqrt(2) / 2, r"\frac{1}{2}": 0.5,
+                    r"-\frac{1}{2}": -0.5, r"-\frac{\sqrt{2}}{2}": -math.sqrt(2) / 2,
+                    r"-\frac{\sqrt{3}}{2}": -math.sqrt(3) / 2}[cos_tex]
+            self.assertTrue(0 <= int(solution) < 360)
+            theta = math.radians(int(solution))
+            self.assertAlmostEqual(math.cos(theta), want, places=9)
+            self.assertEqual(math.sin(theta) < 0, sign == "<", problem)
+
+
+# ------------------------------ word answers are dropdowns ------------------------------
+
+class WordAnswerDropdownTests(SimpleTestCase):
+    """Word answers are served as a fixed dropdown, and the solution is one of its options."""
+
+    CASES = [
+        ("pc_law_of_cosines_side", "is_obtuse", ("yes", "no")),
+    ]
+
+    def test_cards_are_dropdowns(self):
+        import random
+        import re
+        from types import SimpleNamespace
+
+        from myapp.views.problems import _make_problem_for_topic
+
+        for name, variant, options in self.CASES:
+            random.seed(0)
+            seen = set()
+            for _ in range(200):
+                card = _make_problem_for_topic(SimpleNamespace(id=1, generator_name=name), variant=variant)
+                self.assertEqual(card["choices"], list(options), card["problem"])
+                self.assertIn(card["solution"], options, card["problem"])
+                self.assertIsNone(re.search(r"\b(Answer|Type) ", card["problem"]), card["problem"])
+                seen.add(card["solution"])
+            self.assertEqual(seen, set(options), f"{name}[{variant}]")

@@ -7,15 +7,21 @@ inside a generator.
 
 Answers stay typeable: integers, decimals rounded to the nearest thousandth,
 degree measures, the words ``increasing``/``decreasing``/``undefined``, or a
-compound inequality like ``30 < x < 150``. Radian angles appear only in the
-problem text (rendered by KaTeX), never in an answer.
+compound inequality like ``30 < x < 150``. An angle answer in radians is a
+decimal rounded to the nearest thousandth (``0.524 < x < 2.618``); exact
+multiples of pi appear only in the problem text and the steps.
+
+Problems whose angles could be in either unit ask `_angles.angle_unit` which
+to use, so the student can switch between degrees and radians.
 """
 import random
 from fractions import Fraction
 from math import cos, pi
 
+from ._angles import DEGREES, RADIANS, angle_tex, angle_unit, pi_tex, unit_word
 from ._registry import register
 from ._variants import with_variants
+from . import _accept as accept
 from ._format import num as _num
 from ._steps import Steps
 from .precalculus import (_UNIT_ANGLES, _angle_latex, _approx, _exact_trig,
@@ -237,13 +243,20 @@ def pc_sinusoid_transformations(max_stretch=5, max_b=4, max_shift_up=5):
     d = random.choice([i for i in range(-max_shift_up, max_shift_up + 1) if i != 0])
     A = -a if reflect else a
     ask = random.choice(["max", "min", "period", "value"])
+    # The period and a value at an angle depend on the unit; max/min don't.
+    unit = angle_unit(RADIANS) if ask in ("period", "value") else RADIANS
+
+    def at(n, k):
+        """The angle ``n/k * pi`` as this problem writes it."""
+        return _angle_latex(n, k) if unit == RADIANS else _deg(n * 180 // k)
 
     parts = [f"a vertical dilation by a factor of ${a}$"]
     if reflect:
         parts.append("a reflection over the $x$-axis")
     parts.append(f"a horizontal dilation by a factor of $\\frac{{1}}{{{b}}}$")
     if hn:
-        parts.append(f"a horizontal translation of ${_angle_latex(hn, hd)}$ units "
+        parts.append(f"a horizontal translation of ${at(hn, hd)}$"
+                     f"{' units' if unit == RADIANS else ''} "
                      f"{'right' if h_dir > 0 else 'left'}")
     parts.append(f"a vertical translation of ${abs(d)}$ units "
                  f"{'up' if d > 0 else 'down'}")
@@ -251,7 +264,7 @@ def pc_sinusoid_transformations(max_stretch=5, max_b=4, max_shift_up=5):
     intro = (f"The graph of $f(x) = \\{fn} x$ is transformed into the graph of "
              f"$g$ by {listed}, in that order.")
 
-    h_tex = _angle_latex(hn, hd)
+    h_tex = at(hn, hd)
     if hn == 0:
         inner = f"{b}x"
     else:
@@ -264,6 +277,9 @@ def pc_sinusoid_transformations(max_stretch=5, max_b=4, max_shift_up=5):
     elif ask == "min":
         problem = f"{intro} What is the minimum value of $g$?"
         solution = f"${d - a}$"
+    elif ask == "period" and unit == DEGREES:
+        problem = f"{intro} What is the period of $g$, in degrees?"
+        solution = f"${_num(Fraction(360, b))}$"
     elif ask == "period":
         problem = f"{intro} What is the period of $g$? {_ROUND_HINT}"
         solution = f"${_num(2 * pi / b)}$"
@@ -277,7 +293,7 @@ def pc_sinusoid_transformations(max_stretch=5, max_b=4, max_shift_up=5):
                 break
         arg_deg = b * (x_deg - h_deg)
         exact = _s_add({1: Fraction(d)}, _s_scale(_exact_trig(fn, arg_deg), A))
-        x_tex = _angle_latex(xn, xd)
+        x_tex = at(xn, xd)
         problem = (f"{intro} Evaluate $g\\left({x_tex}\\right)$. Round your "
                    f"answer to the nearest thousandth if it is irrational.")
         solution = f"${_num(_s_float(exact))}$"
@@ -293,12 +309,17 @@ def pc_sinusoid_transformations(max_stretch=5, max_b=4, max_shift_up=5):
         s.step("The sinusoid swings $|A|$ above and below its midline $y = d$.",
                rf"d + |A| = {d} + {a} = {a + d}, \quad d - |A| = {d} - {a} = {d - a}")
         s.answer(solution, lead=f"The {'maximum' if ask == 'max' else 'minimum'} value is")
+    elif ask == "period" and unit == DEGREES:
+        s.step(r"Only the horizontal dilation changes the period: it is $\frac{360^\circ}{b}$.",
+               rf"\frac{{360^\circ}}{{{b}}} = {_deg(_num(Fraction(360, b)))}")
+        s.answer(solution)
     elif ask == "period":
         s.step(r"Only the horizontal dilation changes the period: it is $\frac{2\pi}{b}$.",
                rf"\frac{{2\pi}}{{{b}}} \approx {_num(2 * pi / b)}")
         s.answer(solution, lead=_ROUND_LEAD)
     else:
-        s.step(f"Substitute $x = {x_tex}$ and work out the angle in degrees.",
+        s.step(f"Substitute $x = {x_tex}$ and work out the angle"
+               f"{' in degrees' if unit == RADIANS else ''}.",
                rf"{b}\left({_deg(x_deg)} - {_deg(h_deg) if h_deg >= 0 else '(' + _deg(h_deg) + ')'}"
                rf"\right) = {_deg(arg_deg)}")
         s.step("Use the special-angle value.",
@@ -315,12 +336,12 @@ def pc_sinusoid_transformations(max_stretch=5, max_b=4, max_shift_up=5):
 _TAN_B = [1, 2, 3, 5, 6]
 
 
-def _tan_equation(a, b, c, d):
-    r"""``y = a\tan(b(x - c^\circ)) + d`` with signs and unit factors folded."""
+def _tan_equation(a, b, c, d, unit=DEGREES):
+    r"""``y = a\tan(b(x - c^\circ)) + d`` with signs and unit factors folded (``c`` in degrees)."""
     if c == 0:
         inside = "x" if b == 1 else f"{b}x"
     else:
-        shifted = f"x {'-' if c > 0 else '+'} {_deg(abs(c))}"
+        shifted = f"x {'-' if c > 0 else '+'} {angle_tex(abs(c), unit)}"
         inside = shifted if b == 1 else f"{b}({shifted})"
     return rf"y = {_times(a, r'\tan')}\left({inside}\right){_signed(d)}"
 
@@ -337,7 +358,9 @@ def pc_tangent_features(max_a=4, max_shift=60, max_d=5):
 
     ``y = a tan(b(x - c)) + d`` has period ``180/b`` degrees (``pi/b``
     radians), vertical asymptotes where ``b(x - c) = 90 + 180k``, and is
-    increasing between asymptotes exactly when ``a > 0``.
+    increasing between asymptotes exactly when ``a > 0``. The period, an
+    asymptote, and a value can be asked in either unit; in radians the shift
+    ``c`` is a multiple of ``pi/12``.
     """
     a = random.choice([i for i in range(-max_a, max_a + 1) if i != 0])
     b = random.choice(_TAN_B)
@@ -347,8 +370,17 @@ def pc_tangent_features(max_a=4, max_shift=60, max_d=5):
     s = Steps()
 
     if ask == "period_rad":
+        unit = angle_unit(RADIANS)
         b = random.randint(2, 6)
         eq = rf"y = {_times(a, r'\tan')}({b}x){_signed(d)}"
+        if unit == DEGREES:
+            problem = f"What is the period of ${eq}$, where $x$ is in degrees?"
+            solution = f"${180 // b}$"
+            s.step("$\\tan x$ repeats every $180^\\circ$, so $\\tan(bx)$ has period "
+                   "$\\frac{180^\\circ}{b}$. The values of $a$ and $d$ don't change the period.")
+            s.step("Substitute.", rf"\frac{{180^\circ}}{{{b}}} = {_deg(180 // b)}")
+            s.answer(solution)
+            return problem, solution, s.done()
         problem = (f"What is the period of ${eq}$, where $x$ is in radians? "
                    f"{_ROUND_HINT}")
         solution = f"${_num(pi / b)}$"
@@ -358,10 +390,24 @@ def pc_tangent_features(max_a=4, max_shift=60, max_d=5):
         s.answer(solution, lead=_ROUND_LEAD)
         return problem, solution, s.done()
 
-    eq = _tan_equation(a, b, c, d)
-    where = f"For ${eq}$, where $x$ is in degrees,"
+    # The direction doesn't depend on the unit, so it stays in degrees.
+    unit = angle_unit(DEGREES) if ask != "direction" else DEGREES
+    if unit == RADIANS:
+        c = 15 * round(c / 15)  # a shift that reads cleanly as a multiple of pi
+    at = lambda deg: angle_tex(deg, unit)  # noqa: E731
+    eq = _tan_equation(a, b, c, d, unit)
+    where = f"For ${eq}$, where $x$ is in {unit_word(unit)},"
     match = (f"Match ${eq}$ to $y = a\\tan(b(x - c)) + d$: $a = {a}$, $b = {b}$, "
-             f"$c = {_deg(c)}$, $d = {d}$.")
+             f"$c = {at(c)}$, $d = {d}$.")
+    c_paren = at(c) if c >= 0 else "(" + at(c) + ")"
+    if ask == "period" and unit == RADIANS:
+        problem = f"{where} what is the period in radians? {_ROUND_HINT}"
+        solution = f"${_num(pi / b)}$"
+        s.step(match)
+        s.step("$\\tan x$ repeats every $\\pi$, so the period is $\\frac{\\pi}{b}$.",
+               rf"\frac{{\pi}}{{{b}}} = {at(180 // b)} \approx {_num(pi / b)}")
+        s.answer(solution, lead=_ROUND_LEAD)
+        return problem, solution, s.done()
     if ask == "period":
         problem = f"{where} what is the period in degrees?"
         solution = f"${180 // b}$"
@@ -372,39 +418,52 @@ def pc_tangent_features(max_a=4, max_shift=60, max_d=5):
         step = 180 // b
         x0 = c + 90 // b
         first = x0 - ((x0 - 1) // step) * step  # smallest positive member of x0 + step*k
-        problem = (f"{where} find the smallest positive $x$-value (in degrees) at "
-                   f"which the graph has a vertical asymptote.")
-        solution = f"${first}$"
+        if unit == RADIANS:
+            problem = (f"{where} find the smallest positive $x$-value (in radians) at "
+                       f"which the graph has a vertical asymptote. {_ROUND_HINT}")
+            solution = f"${_num(first * pi / 180)}$"
+        else:
+            problem = (f"{where} find the smallest positive $x$-value (in degrees) at "
+                       f"which the graph has a vertical asymptote.")
+            solution = f"${first}$"
         s.step(match)
-        s.step("$\\tan\\theta$ is undefined where $\\theta = 90^\\circ + 180^\\circ k$. "
+        s.step(f"$\\tan\\theta$ is undefined where $\\theta = {at(90)} + {at(180)} k$. "
                "Set the inside equal to that and solve for $x$.",
-               rf"{b}(x - {_deg(c) if c >= 0 else '(' + _deg(c) + ')'}) = 90^\circ + 180^\circ k"
-               rf"\;\Rightarrow\; x = {_deg(x0)} + {_deg(step)} k")
-        s.step(f"Try integers $k$: the asymptotes are ${_deg(x0)}$ shifted by "
-               f"multiples of ${_deg(step)}$, and the smallest positive one is "
-               f"${_deg(first)}$.")
+               rf"{b}(x - {c_paren}) = {at(90)} + {at(180)} k"
+               rf"\;\Rightarrow\; x = {at(x0)} + {at(step)} k")
+        s.step(f"Try integers $k$: the asymptotes are ${at(x0)}$ shifted by "
+               f"multiples of ${at(step)}$, and the smallest positive one is "
+               f"${at(first)}$.")
+        if unit == RADIANS:
+            s.step("Write it as a decimal number of radians.",
+                   rf"{at(first)} \approx {_num(first * pi / 180)}")
+            s.answer(solution, lead=_ROUND_LEAD)
+            return problem, solution, s.done()
     elif ask == "direction":
         problem = (f"{where} is the graph increasing or decreasing between "
-                   f"consecutive vertical asymptotes? Type increasing or decreasing.")
-        solution = "increasing" if a > 0 else "decreasing"
+                   f"consecutive vertical asymptotes?")
+        forms = accept.choice("increasing" if a > 0 else "decreasing", ["increasing", "decreasing"])
+        solution = forms[0]
         s.step(match)
         s.step("$\\tan x$ is increasing on every branch between its asymptotes. "
                "Shifts and a positive horizontal factor $b$ don't change that, but "
                "a negative $a$ reflects the graph over its midline, turning it "
                "decreasing.")
         s.step(f"Here $a = {a}$ is {'positive' if a > 0 else 'negative'}.")
+        s.answer(solution)
+        return problem, solution, s.done(), forms[1:]
     else:
         theta = random.choice([t for t in (-60, -45, -30, 30, 45, 60) if t % b == 0])
         x = c + theta // b
         exact = _s_add({1: Fraction(d)}, _s_scale(_exact_trig("tan", theta), a))
-        problem = (f"{where} find $y$ when $x = {_deg(x)}$. Round your answer to "
+        problem = (f"{where} find $y$ when $x = {at(x)}$. Round your answer to "
                    f"the nearest thousandth if it is irrational.")
         solution = f"${_num(_s_float(exact))}$"
         s.step(match)
-        s.step(f"Substitute $x = {_deg(x)}$ and simplify the angle.",
-               rf"{b}\left({_deg(x)} - {_deg(c) if c >= 0 else '(' + _deg(c) + ')'}\right) = {_deg(theta)}")
+        s.step(f"Substitute $x = {at(x)}$ and simplify the angle.",
+               rf"{b}\left({at(x)} - {c_paren}\right) = {at(theta)}")
         s.step("Use the special-angle value.",
-               _exact_trig_line("tan", theta % 360, _deg(theta)))
+               _exact_trig_line("tan", theta % 360, at(theta)))
         s.step(f"Multiply by ${a}$ and add ${d}$.", rf"y = {_approx(exact)}")
         s.answer(solution, lead=_lead(_s_rational(exact)))
         return problem, solution, s.done()
@@ -438,6 +497,8 @@ def pc_trig_inequality():
     on ``[0, 360)``, ``cos x > c`` on ``(-180, 180]``, ``tan x`` on
     ``(-90, 90)``. Non-strict inequalities include their boundary angles.
     """
+    unit = angle_unit(DEGREES)
+    at = lambda deg: angle_tex(deg, unit)  # noqa: E731
     case = random.choice(["sin>", "sin<", "cos<", "cos>", "tan>", "tan<"])
     rel = random.choice([case[-1], case[-1] + "="])
     strict = len(rel) == 1
@@ -449,27 +510,27 @@ def pc_trig_inequality():
         b2 = 180 - b1
         domain = _DOMAIN_0_360
         why = (f"On the unit circle, $\\sin x$ (the height) is above that value "
-               f"between the two angles, ${_deg(b1)} < x < {_deg(b2)}$.")
+               f"between the two angles, ${at(b1)} < x < {at(b2)}$.")
     elif case == "sin<":
         ref = random.choice([0, 30, 45, 60] if strict else [30, 45, 60])
         b1, b2 = 180 + ref, 360 - ref
         domain = _DOMAIN_0_360
         why = (f"On the unit circle, $\\sin x$ (the height) is below that value "
-               f"between the two angles, ${_deg(b1)} < x < {_deg(b2)}$.")
+               f"between the two angles, ${at(b1)} < x < {at(b2)}$.")
     elif case == "cos<":
         b1 = random.choice([30, 45, 60, 90, 120, 135, 150])
         b2 = 360 - b1
         domain = _DOMAIN_0_360
         why = (f"On the unit circle, $\\cos x$ (the horizontal coordinate) is "
                f"left of that value between the two angles, "
-               f"${_deg(b1)} < x < {_deg(b2)}$.")
+               f"${at(b1)} < x < {at(b2)}$.")
     elif case == "cos>":
         b2 = random.choice([30, 45, 60, 90, 120, 135, 150])
         b1 = -b2
         domain = (-180, "<", "<=", 180)
         why = (f"On the unit circle, $\\cos x$ (the horizontal coordinate) is "
                f"right of that value between the two angles, "
-               f"${_deg(b1)} < x < {_deg(b2)}$.")
+               f"${at(b1)} < x < {at(b2)}$.")
     else:
         t = random.choice([-60, -45, -30, 0, 30, 45, 60])
         domain = (-90, "<", "<", 90)
@@ -478,10 +539,10 @@ def pc_trig_inequality():
         else:
             b1, b2 = -90, t
         why = ("$\\tan x$ increases on this whole domain, rising toward the "
-               "asymptote at $90^\\circ$, so it is "
+               f"asymptote at ${at(90)}$, so it is "
                + ("above" if case == "tan>" else "below")
-               + f" the value on the side of ${_deg(t)}$ "
-               + ("toward $90^\\circ$." if case == "tan>" else "toward $-90^\\circ$."))
+               + f" the value on the side of ${at(t)}$ "
+               + (f"toward ${at(90)}$." if case == "tan>" else f"toward ${at(-90)}$."))
         boundary = t
 
     if fn == "tan":
@@ -493,21 +554,28 @@ def pc_trig_inequality():
         lo_rel = hi_rel = open_end
     c_tex = _s_tex(_exact_trig(fn, c_deg))
     lo, dlo, dhi, hi = domain
-    domain_tex = (f"{_deg(lo)} {_REL_TEX[dlo]} x {_REL_TEX[dhi]} {_deg(hi)}")
-    problem = (f"Solve $\\{fn} x {_REL_TEX[rel]} {c_tex}$ for ${domain_tex}$. Give "
-               f"your answer in degrees as a compound inequality such as "
-               f"30 < x < 150, using < or <= on each side as needed.")
-    solution = _interval(b1, lo_rel, hi_rel, b2)
+    domain_tex = (f"{at(lo)} {_REL_TEX[dlo]} x {_REL_TEX[dhi]} {at(hi)}")
+    if unit == RADIANS:
+        problem = (f"Solve $\\{fn} x {_REL_TEX[rel]} {c_tex}$ for ${domain_tex}$. Give "
+                   f"your answer in radians as a compound inequality such as "
+                   f"0.524 < x < 2.618, using < or <= on each side as needed, with "
+                   f"each endpoint rounded to the nearest thousandth.")
+        solution = _interval(_num(b1 * pi / 180), lo_rel, hi_rel, _num(b2 * pi / 180))
+    else:
+        problem = (f"Solve $\\{fn} x {_REL_TEX[rel]} {c_tex}$ for ${domain_tex}$. Give "
+                   f"your answer in degrees as a compound inequality such as "
+                   f"30 < x < 150, using < or <= on each side as needed.")
+        solution = _interval(b1, lo_rel, hi_rel, b2)
 
     s = Steps()
     if fn == "tan":
         s.step(f"First solve the equation $\\tan x = {c_tex}$ on the domain. "
                f"Tangent takes each value once there.",
-               rf"\tan {_deg(boundary)} = {c_tex}")
+               rf"\tan {at(boundary)} = {c_tex}")
     else:
         s.step(f"First solve the equation $\\{fn} x = {c_tex}$ on the domain to "
                f"find the boundary angles.",
-               rf"x = {_deg(b1)} \quad \text{{or}} \quad x = {_deg(b2)}")
+               rf"x = {at(b1)} \quad \text{{or}} \quad x = {at(b2)}")
     s.step(why)
     if strict:
         s.step("The inequality is strict, so the boundary angles themselves are "
@@ -516,8 +584,14 @@ def pc_trig_inequality():
         s.step(f"The inequality includes equality, so the angle"
                f"{'' if fn == 'tan' else 's'} where $\\{fn} x = {c_tex}$ "
                f"{'is' if fn == 'tan' else 'are'} included"
-               + (" (the asymptote at $\\pm 90^\\circ$ never is)." if fn == "tan" else "."))
-    s.answer(solution)
+               + (f" (the asymptote at $\\pm {at(90)}$ never is)." if fn == "tan" else "."))
+    if unit == RADIANS:
+        s.step("Write the endpoints as decimal numbers of radians.",
+               r",\quad ".join(rf"{at(e)} \approx {_num(e * pi / 180)}"
+                               for e in dict.fromkeys((b1, b2)) if e))
+        s.answer(solution, lead=_ROUND_LEAD)
+    else:
+        s.answer(solution)
     return problem, solution, s.done()
 
 
@@ -542,10 +616,11 @@ def pc_reciprocal_trig_values():
     Evaluate sec/csc/cot at a standard unit-circle angle as the reciprocal (or
     cos/sin quotient) of an exact value; "undefined" where the denominator is 0.
     """
+    unit = angle_unit(RADIANS)
     fn = random.choice(["sec", "csc", "cot"])
     num, den = random.choice(_UNIT_ANGLES)
-    angle = _angle_latex(num, den)
     deg = num * 180 // den
+    angle = _angle_latex(num, den) if unit == RADIANS else _deg(deg)
     base, identity = _RECIPROCAL[fn]
     cos_v, sin_v = _exact_trig("cos", deg), _exact_trig("sin", deg)
     bottom = sin_v if fn in ("csc", "cot") else cos_v
@@ -563,7 +638,7 @@ def pc_reciprocal_trig_values():
 
     s = Steps()
     s.formula("The reciprocal identity" if fn != "cot" else "The quotient identity", identity)
-    if num:
+    if num and unit == RADIANS:
         s.step("Convert to degrees by multiplying by $\\frac{180^\\circ}{\\pi}$.",
                rf"{angle} \cdot \frac{{180^\circ}}{{\pi}} = {_deg(deg)}")
     if fn == "cot":
@@ -640,17 +715,22 @@ def pc_polar_graph_features(max_coeff=6, max_n=6):
             s.step("Take the absolute value of the coefficient.", rf"|{a}| = {abs(a)}")
             s.answer(solution)
             return problem, solution, s.done()
+        unit = angle_unit(RADIANS)
         num, den = random.choice(_UNIT_ANGLES)
         arg = n * num * 180 // den
         trig = _exact_trig(fn, arg)
         exact = _s_scale(trig, a)
-        theta = _angle_latex(num, den)
+        theta = _angle_latex(num, den) if unit == RADIANS else _deg(num * 180 // den)
         problem = (f"For the rose curve ${eq}$, find $r$ when $\\theta = {theta}$. "
                    f"Round your answer to the nearest thousandth if it is irrational.")
         solution = f"${_num(_s_float(exact))}$"
-        s.step(f"Substitute $\\theta = {theta}$ and convert the angle "
-               f"${n}\\theta$ to degrees.",
-               rf"{n} \cdot {theta} \;\to\; {n} \cdot {_deg(num * 180 // den)} = {_deg(arg)}")
+        if unit == RADIANS:
+            s.step(f"Substitute $\\theta = {theta}$ and convert the angle "
+                   f"${n}\\theta$ to degrees.",
+                   rf"{n} \cdot {theta} \;\to\; {n} \cdot {_deg(num * 180 // den)} = {_deg(arg)}")
+        else:
+            s.step(f"Substitute $\\theta = {theta}$ and work out the angle ${n}\\theta$.",
+                   rf"{n} \cdot {theta} = {_deg(arg)}")
         s.step("Use the special-angle value.", _exact_trig_line(fn, arg % 360, _deg(arg)))
         s.step(f"Multiply by ${a}$.", rf"r = {a} \cdot {_wrap_tex(_s_tex(trig))} = {_approx(exact)}")
         s.answer(solution, lead=_lead(_s_rational(exact)))
@@ -687,15 +767,17 @@ def pc_polar_graph_features(max_coeff=6, max_n=6):
                       else "the origin (a limaçon with an inner loop)."),
                    r"\min |r| = 0")
     else:
+        unit = angle_unit(RADIANS)
         num, den = random.choice(_UNIT_ANGLES)
         deg = num * 180 // den
         trig = _exact_trig(fn, deg)
         exact = _s_add({1: Fraction(a)}, _s_scale(trig, b))
-        theta = _angle_latex(num, den)
+        theta = _angle_latex(num, den) if unit == RADIANS else _deg(deg)
         problem = (f"For ${eq}$, find $r$ when $\\theta = {theta}$. Round your "
                    f"answer to the nearest thousandth if it is irrational.")
         solution = f"${_num(_s_float(exact))}$"
-        s.step(f"Substitute $\\theta = {theta}$, which is ${_deg(deg)}$.",
+        s.step(f"Substitute $\\theta = {theta}$, which is ${_deg(deg)}$." if unit == RADIANS
+               else f"Substitute $\\theta = {theta}$.",
                _exact_trig_line(fn, deg, theta))
         s.step("Multiply and add.",
                rf"r = {a} {'+' if b > 0 else '-'} {abs(b)} \cdot {_wrap_tex(_s_tex(trig))} = {_approx(exact)}")
@@ -770,10 +852,11 @@ def pc_polar_rate_of_change(max_a=5, max_b=5):
     t1 = _angle_latex(f1.numerator, f1.denominator)
     t2 = _angle_latex(f2.numerator, f2.denominator)
     increasing = r2 * r2 > r1 * r1
-    solution = "increasing" if increasing else "decreasing"
+    forms = accept.choice("increasing" if increasing else "decreasing", ["increasing", "decreasing"])
+    solution = forms[0]
     problem = (f"For ${eq}$ on the interval ${t1} < \\theta < {t2}$, is the "
                f"distance between the point $(r, \\theta)$ and the origin "
-               f"increasing or decreasing? Type increasing or decreasing.")
+               f"increasing or decreasing?")
     s.step("The distance from the origin is $|r|$. It increases when $r$ is "
            "positive and increasing, or negative and decreasing.")
     s.step(f"$\\{fn}\\theta$ is monotonic on this quarter turn, so $r$ moves "
@@ -784,4 +867,4 @@ def pc_polar_rate_of_change(max_a=5, max_b=5):
     s.step(f"So on the interval $r$ is {sign} and {moving}, which means $|r|$ is "
            f"{'getting larger' if increasing else 'getting smaller'}.")
     s.answer(solution)
-    return problem, solution, s.done()
+    return problem, solution, s.done(), forms[1:]

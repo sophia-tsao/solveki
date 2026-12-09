@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import CourseBar from './CourseBar.jsx';
 import { apiFetch, localDay } from './auth.js';
@@ -47,6 +47,9 @@ function CourseList({ onStartDiagnostic, userId }) {
   // `topic:<id>`). Drives the disabled state so a control can't be re-clicked
   // mid-request, and lets the handlers ignore a repeat click outright.
   const [pending, setPending] = useState(() => new Set());
+  // The same, readable from the effect below without re-running it.
+  const pendingRef = useRef(pending);
+  pendingRef.current = pending;
   const setPendingKey = (key, on) =>
     setPending((prev) => {
       const next = new Set(prev);
@@ -63,29 +66,45 @@ function CourseList({ onStartDiagnostic, userId }) {
     queryFn: fetchCourses,
   });
 
+  // Each topic's selection state lives in this list too, and it changes outside
+  // this page (the diagnostic and assignments select topics), so refetch it
+  // every time the page opens. The cached copy still renders instantly, and our
+  // own toggles write into it (setTopicStatuses), so it's never far behind.
   const { data: allTopics, isLoading: topicsLoading } = useQuery({
     queryKey: ['all-topics'],
     queryFn: fetchAllTopics,
-    staleTime: 5 * 60 * 1000,
+    refetchOnMount: 'always',
   });
 
-  // Once the full topic list arrives, seed topicsMap for any course we haven't
-  // loaded topics for yet. We never overwrite an existing entry: a lazily-loaded
-  // (or optimistically-toggled) course already holds the authoritative state.
+  // Fill topicsMap from the full topic list, and refresh it whenever a newer
+  // list arrives, so checkboxes never show a stale copy. A course with a toggle
+  // still in flight is skipped: its optimistic state is newer than any fetch.
   useEffect(() => {
     if (!allTopics) return;
+    const byCourse = {};
+    for (const topic of allTopics) (byCourse[topic.course_id] ??= []).push(topic);
+    const busy = pendingRef.current;
     setTopicsMap((prev) => {
       const next = { ...prev };
-      for (const topic of allTopics) {
-        if (!next[topic.course_id]) next[topic.course_id] = [];
-      }
-      for (const topic of allTopics) {
-        if (prev[topic.course_id]) continue; // keep already-loaded courses intact
-        next[topic.course_id].push(topic);
+      for (const [courseID, topics] of Object.entries(byCourse)) {
+        const inFlight = busy.has(`course:${courseID}`) || topics.some((t) => busy.has(`topic:${t.id}`));
+        if (!inFlight) next[courseID] = topics;
       }
       return next;
     });
   }, [allTopics]);
+
+  // Write topics' selection statuses (a Map of id -> status) into the cached
+  // full topic list, so the page shows them when it's next opened. Before this,
+  // a toggle only changed this page's own state; leaving and coming back
+  // rebuilt the checkboxes from the older cached list, and they showed blank.
+  const setTopicStatuses = (statuses) => {
+    // A refetch already under way could land with the pre-toggle state.
+    queryClient.cancelQueries({ queryKey: ['all-topics'] });
+    queryClient.setQueryData(['all-topics'], (prev) =>
+      prev?.map((t) => (statuses.has(t.id) ? { ...t, selection_status: statuses.get(t.id) } : t)));
+  };
+  const statusesOf = (topics) => new Map(topics.map((t) => [t.id, t.selection_status]));
 
   // Optimistically set a course's tri-state topic-selection status
   // ('all' | 'partial' | 'none') in the cached courses list.
@@ -142,6 +161,7 @@ function CourseList({ onStartDiagnostic, userId }) {
       t.id === topicID ? { ...t, selection_status: newValue ? 'selected' : 'unselected' } : t);
     setTopicsMap(prev => ({ ...prev, [courseID]: updatedTopics }));
     applyCourseStateFromTopics(courseID, updatedTopics);
+    setTopicStatuses(statusesOf(updatedTopics));
     setPendingKey(key, true);
     try {
       // Send today so the deck-tail regeneration this triggers targets the
@@ -156,6 +176,7 @@ function CourseList({ onStartDiagnostic, userId }) {
     } catch (err) {
       setTopicsMap(prev => ({ ...prev, [courseID]: prevTopics })); // roll back
       applyCourseStateFromTopics(courseID, prevTopics);
+      setTopicStatuses(statusesOf(prevTopics));
       log.error(`Failed to toggle topic ${topicID}:`, err.message);
       setError(err.message);
     } finally {
@@ -177,6 +198,7 @@ function CourseList({ onStartDiagnostic, userId }) {
       }));
       setTopicsMap(prev => ({ ...prev, [courseID]: updatedTopics }));
       applyCourseStateFromTopics(courseID, updatedTopics);
+      setTopicStatuses(statusesOf(updatedTopics));
     } else {
       patchCourseSelection(courseID, newValue ? 'all' : 'none');
     }
@@ -191,10 +213,16 @@ function CourseList({ onStartDiagnostic, userId }) {
       log.info(`Course ${courseID} ${newValue ? 'selected' : 'deselected'}`);
       // Without its topics loaded we can't tell whether assigned topics kept
       // the course partially selected, so refetch the real status.
-      if (!prevTopics) queryClient.invalidateQueries({ queryKey: ['courses'] });
+      if (!prevTopics) {
+        queryClient.invalidateQueries({ queryKey: ['courses'] });
+        queryClient.invalidateQueries({ queryKey: ['all-topics'] });
+      }
     } catch (err) {
       if (prevCourse) patchCourseSelection(courseID, prevCourse.topic_selection_status);
-      if (prevTopics) setTopicsMap(prev => ({ ...prev, [courseID]: prevTopics })); // roll back
+      if (prevTopics) {
+        setTopicsMap(prev => ({ ...prev, [courseID]: prevTopics })); // roll back
+        setTopicStatuses(statusesOf(prevTopics));
+      }
       log.error(`Failed to toggle course ${courseID}:`, err.message);
       setError(err.message);
     } finally {

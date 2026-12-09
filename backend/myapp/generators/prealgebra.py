@@ -11,6 +11,7 @@ from fractions import Fraction
 
 from ._registry import register
 from ._variants import with_variants
+from . import _accept as accept
 from ._format import frac_from, num
 from ._steps import Steps, paren, tex_frac
 from .algebra import _format_polynomial
@@ -1652,7 +1653,7 @@ def pre_compare_functions(min_val=-9, max_val=9):
 
     | Ex. Problem | Ex. Solution |
     | --- | --- |
-    | Function A is given by $y = 2x + 1$. Function B passes through the points $(0, 0)$ and $(1, 5)$. Which has the greater rate of change? Answer A or B. | B |
+    | Function A is given by $y = 2x + 1$. Function B passes through the points $(0, 0)$ and $(1, 5)$. Which has the greater rate of change? | B |
     """
     mA = random.choice([i for i in range(min_val, max_val + 1) if i != 0])
     bA = random.randint(min_val, max_val)
@@ -1673,11 +1674,12 @@ def pre_compare_functions(min_val=-9, max_val=9):
         # Deterministic fallback guaranteeing distinct slopes.
         x1, y1, x2, y2 = 0, 0, 1, mA + 1
         slope_b = Fraction(mA + 1)
-    answer = "A" if slope_a > slope_b else "B"
+    forms = accept.choice("A" if slope_a > slope_b else "B", ["A", "B"])
+    answer = forms[0]
     problem = (
         f"Function A is given by {_line_equation(mA, bA)}. "
         f"Function B passes through the points $({x1}, {y1})$ and "
-        f"$({x2}, {y2})$. Which has the greater rate of change? Answer A or B."
+        f"$({x2}, {y2})$. Which has the greater rate of change?"
     )
 
     s = Steps()
@@ -1693,7 +1695,7 @@ def pre_compare_functions(min_val=-9, max_val=9):
     big, small = (slope_a, slope_b) if answer == "A" else (slope_b, slope_a)
     s.step("Compare the slopes.", f"{_tex(big)} > {_tex(small)}")
     s.answer(answer, lead="The function with the greater rate of change is")
-    return problem, answer, s.done()
+    return problem, answer, s.done(), forms[1:]
 
 
 def _classify_system(a1, b1, c1, a2, b2, c2):
@@ -1708,6 +1710,18 @@ def _classify_system(a1, b1, c1, a2, b2, c2):
     return "none"
 
 
+_SOLUTION_COUNT_SYNONYMS = {
+    "one": ("one solution", "exactly one", "exactly one solution", "1"),
+    "none": ("no solution", "no solutions", "zero", "0"),
+    "infinite": ("infinitely many", "infinitely many solutions", "infinite solutions"),
+}
+
+
+def _solution_count_forms(kind):
+    """The dropdown answer for a system's number of solutions, with typed synonyms."""
+    return accept.choice(kind, list(_SOLUTION_COUNT_SYNONYMS), *_SOLUTION_COUNT_SYNONYMS[kind])
+
+
 @register
 @with_variants
 def pre_system_solution_count(min_coeff=2, max_coeff=6):
@@ -1715,7 +1729,7 @@ def pre_system_solution_count(min_coeff=2, max_coeff=6):
 
     | Ex. Problem | Ex. Solution |
     | --- | --- |
-    | Determine the number of solutions of the system: $2x + 3y = 6$ and $4x + 6y = 7$. Answer 'one', 'none', or 'infinite'. | none |
+    | Determine the number of solutions of the system: $2x + 3y = 6$ and $4x + 6y = 7$. | none |
     """
     nonzero = [i for i in range(-max_coeff, max_coeff + 1) if abs(i) >= 1]
     a1 = random.choice([i for i in nonzero if abs(i) >= min_coeff])
@@ -1738,11 +1752,11 @@ def pre_system_solution_count(min_coeff=2, max_coeff=6):
             c2 = k * c1
         else:
             c2 = k * c1 + random.choice([i for i in range(-5, 6) if i != 0])
-    answer = _classify_system(a1, b1, c1, a2, b2, c2)
+    forms = _solution_count_forms(_classify_system(a1, b1, c1, a2, b2, c2))
+    answer = forms[0]
     problem = (
         f"Determine the number of solutions of the system: "
-        f"${a1}x {_signed(b1)}y = {c1}$ and ${a2}x {_signed(b2)}y = {c2}$. "
-        f"Answer 'one', 'none', or 'infinite'."
+        f"${a1}x {_signed(b1)}y = {c1}$ and ${a2}x {_signed(b2)}y = {c2}$."
     )
 
     s = Steps()
@@ -1760,4 +1774,4 @@ def pre_system_solution_count(min_coeff=2, max_coeff=6):
         s.step("The slopes are the same but the $y$-intercepts are different, so "
                "the lines are parallel and never meet.")
     s.answer(answer)
-    return problem, answer, s.done()
+    return problem, answer, s.done(), forms[1:]

@@ -9,15 +9,17 @@ generator.
 """
 import random
 from fractions import Fraction
-from math import (acos, asin, atan, atan2, comb, cos, degrees, gcd, hypot, pi,
-                  radians, sin, sqrt, tan)
+from math import (acos, asin, atan, atan2, ceil, comb, cos, degrees, floor, gcd,
+                  hypot, pi, radians, sin, sqrt, tan)
 
+from ._angles import RADIANS, angle_tex, angle_unit, unit_word
 from ._registry import register
 from ._variants import with_variants
 from ._format import num as _num, frac_from as _frac_from
 from ._steps import Steps, paren, tex_frac
 
 _ROUND_HINT = "Round your answer to the nearest thousandth."
+_ROUND_LEAD = "Rounded to the nearest thousandth, the answer is"
 
 
 # Primitive Pythagorean triples (leg, leg, hypotenuse), used where an exact
@@ -293,6 +295,38 @@ def _exact_trig_line(fn, deg, arg_tex):
     return rf"{lhs} = {sign}\{fn} {_ref_angle(deg)}^\circ = {_approx(value)}"
 
 
+def _triangle_angle(min_deg, max_deg, unit):
+    """A random triangle angle in `unit`: ``(value in radians, LaTeX)``.
+
+    Degrees are whole numbers in ``[min_deg, max_deg]``; radians are the
+    two-decimal values over the same span, as a radian-mode problem gives them.
+    """
+    if unit == RADIANS:
+        hundredths = random.randint(ceil(radians(min_deg) * 100), floor(radians(max_deg) * 100))
+        return hundredths / 100, _num(hundredths / 100)
+    deg = random.randint(min_deg, max_deg)
+    return radians(deg), rf"{deg}^\circ"
+
+
+def _unit_suffix(unit):
+    r"""Text after a decimal angle in `unit` (`` radians``); degrees carry ``^\circ`` instead."""
+    return " radians" if unit == RADIANS else ""
+
+
+def _radian_decimals(s, degs):
+    """Step writing each angle (whole degrees) as decimal radians, for a typed answer."""
+    degs = [d for d in degs if d]  # 0 is already a plain number
+    if not degs:
+        return
+    lines = r",\quad ".join(rf"{angle_tex(d, RADIANS)} \approx {_num(radians(d))}" for d in degs)
+    s.step("Write each angle as a decimal number of radians." if len(degs) > 1
+           else "Write the angle as a decimal number of radians.", lines)
+
+
+def _calculator_mode(unit):
+    return "radian mode" if unit == RADIANS else "degree mode"
+
+
 def _coef(k, var):
     """``k`` times ``var`` with unit coefficients dropped: ``x``, ``-x``, ``3x``."""
     if k == 1:
@@ -324,13 +358,15 @@ def pc_law_of_sines(min_angle=25, max_angle=80, min_side=3, max_side=25):
     Given two angles and a side, find another side via
     ``b = a * sin(B) / sin(A)``.
     """
-    angle_a = random.randint(min_angle, max_angle)
-    angle_b = random.randint(min_angle, max_angle)
+    unit = angle_unit()
+    rad_a, angle_a = _triangle_angle(min_angle, max_angle, unit)
+    rad_b, angle_b = _triangle_angle(min_angle, max_angle, unit)
     side_a = random.randint(min_side, max_side)
-    ans = side_a * sin(radians(angle_b)) / sin(radians(angle_a))
+    ans = side_a * sin(rad_b) / sin(rad_a)
+    suffix = _unit_suffix(unit)
     problem = (
-        f"In triangle $ABC$, angle $A = {angle_a}^\\circ$, angle "
-        f"$B = {angle_b}^\\circ$, and side $a = {side_a}$ (opposite $A$). "
+        f"In triangle $ABC$, angle $A = {angle_a}${suffix}, angle "
+        f"$B = {angle_b}${suffix}, and side $a = {side_a}$ (opposite $A$). "
         f"Find side $b$ (opposite $B$), rounded to the nearest thousandth."
     )
     solution = f"${_num(ans)}$"
@@ -338,9 +374,9 @@ def pc_law_of_sines(min_angle=25, max_angle=80, min_side=3, max_side=25):
     s.formula("The Law of Sines", r"\frac{a}{\sin A} = \frac{b}{\sin B}")
     s.step(r"Multiply both sides by $\sin B$ to solve for $b$.",
            r"b = \frac{a \sin B}{\sin A}")
-    s.substitute(rf"b = \frac{{{side_a} \sin {angle_b}^\circ}}{{\sin {angle_a}^\circ}}")
-    s.step("Evaluate with a calculator in degree mode, rounding only at the end.",
-           rf"b = \frac{{{side_a} \sin {angle_b}^\circ}}{{\sin {angle_a}^\circ}}"
+    s.substitute(rf"b = \frac{{{side_a} \sin {angle_b}}}{{\sin {angle_a}}}")
+    s.step(f"Evaluate with a calculator in {_calculator_mode(unit)}, rounding only at the end.",
+           rf"b = \frac{{{side_a} \sin {angle_b}}}{{\sin {angle_a}}}"
            rf" \approx {_num(ans)}")
     s.answer(solution, lead="Rounded to the nearest thousandth, the answer is")
     return problem, solution, s.done()
@@ -354,25 +390,26 @@ def pc_law_of_cosines_side(min_side=3, max_side=20, min_angle=20, max_angle=160)
     Given two sides and the included angle, find the third side via
     ``c^2 = a^2 + b^2 - 2ab*cos(C)``.
     """
+    unit = angle_unit()
     side_a = random.randint(min_side, max_side)
     side_b = random.randint(min_side, max_side)
-    angle_c = random.randint(min_angle, max_angle)
-    c_sq = side_a ** 2 + side_b ** 2 - 2 * side_a * side_b * cos(radians(angle_c))
+    rad_c, angle_c = _triangle_angle(min_angle, max_angle, unit)
+    c_sq = side_a ** 2 + side_b ** 2 - 2 * side_a * side_b * cos(rad_c)
     ans = sqrt(c_sq)
     problem = (
         f"In triangle $ABC$, side $a = {side_a}$, side $b = {side_b}$, and the "
-        f"included angle $C = {angle_c}^\\circ$. Find side $c$, rounded to the "
+        f"included angle $C = {angle_c}${_unit_suffix(unit)}. Find side $c$, rounded to the "
         f"nearest thousandth."
     )
     solution = f"${_num(ans)}$"
     s = Steps()
     s.formula("The Law of Cosines", r"c^2 = a^2 + b^2 - 2ab\cos C")
-    s.substitute(rf"c^2 = {side_a}^2 + {side_b}^2 - 2({side_a})({side_b})\cos {angle_c}^\circ")
-    s.step("Simplify, then evaluate the cosine in degree mode.",
-           rf"c^2 = {side_a ** 2 + side_b ** 2} - {2 * side_a * side_b}\cos {angle_c}^\circ"
+    s.substitute(rf"c^2 = {side_a}^2 + {side_b}^2 - 2({side_a})({side_b})\cos {angle_c}")
+    s.step(f"Simplify, then evaluate the cosine in {_calculator_mode(unit)}.",
+           rf"c^2 = {side_a ** 2 + side_b ** 2} - {2 * side_a * side_b}\cos {angle_c}"
            rf" \approx {_num(c_sq)}")
     s.step("Take the square root of both sides, using the unrounded value of $c^2$.",
-           rf"c = \sqrt{{{side_a ** 2 + side_b ** 2} - {2 * side_a * side_b}\cos {angle_c}^\circ}}"
+           rf"c = \sqrt{{{side_a ** 2 + side_b ** 2} - {2 * side_a * side_b}\cos {angle_c}}}"
            rf" \approx {_num(ans)}")
     s.answer(solution, lead="Rounded to the nearest thousandth, the answer is")
     return problem, solution, s.done()
@@ -386,22 +423,23 @@ def pc_oblique_triangle_area(min_side=3, max_side=20, min_angle=20, max_angle=16
     Area of a triangle from two sides and the included angle:
     ``0.5 * a * b * sin(C)``.
     """
+    unit = angle_unit()
     side_a = random.randint(min_side, max_side)
     side_b = random.randint(min_side, max_side)
-    angle_c = random.randint(min_angle, max_angle)
-    ans = 0.5 * side_a * side_b * sin(radians(angle_c))
+    rad_c, angle_c = _triangle_angle(min_angle, max_angle, unit)
+    ans = 0.5 * side_a * side_b * sin(rad_c)
     problem = (
         f"A triangle has sides $a = {side_a}$ and $b = {side_b}$ with included "
-        f"angle $C = {angle_c}^\\circ$. Find its area, rounded to the nearest "
+        f"angle $C = {angle_c}${_unit_suffix(unit)}. Find its area, rounded to the nearest "
         f"thousandth."
     )
     solution = f"${_num(ans)}$"
     s = Steps()
     s.formula("The area of a triangle from two sides and the included angle",
               r"\text{Area} = \frac{1}{2}ab\sin C")
-    s.substitute(rf"\text{{Area}} = \frac{{1}}{{2}}({side_a})({side_b})\sin {angle_c}^\circ")
-    s.step("Multiply, then evaluate the sine in degree mode.",
-           rf"\text{{Area}} = {_num(0.5 * side_a * side_b)}\sin {angle_c}^\circ"
+    s.substitute(rf"\text{{Area}} = \frac{{1}}{{2}}({side_a})({side_b})\sin {angle_c}")
+    s.step(f"Multiply, then evaluate the sine in {_calculator_mode(unit)}.",
+           rf"\text{{Area}} = {_num(0.5 * side_a * side_b)}\sin {angle_c}"
            rf" \approx {_num(ans)}")
     s.answer(solution, lead="Rounded to the nearest thousandth, the answer is")
     return problem, solution, s.done()
@@ -421,33 +459,44 @@ def pc_inverse_trig():
     else:
         latex, value = random.choice(_SIN_COS_VALUES)
         deg = round(degrees(asin(value) if func == "sin" else acos(value)))
-    problem = f"Evaluate $\\arc{func}\\left({latex}\\right)$ in degrees."
-    solution = f"${deg}$"
+    unit = angle_unit()
+    a = lambda d: angle_tex(d, unit)  # noqa: E731
+    if unit == RADIANS:
+        problem = (f"Evaluate $\\arc{func}\\left({latex}\\right)$ in radians. "
+                   f"Round your answer to the nearest thousandth.")
+        solution = f"${_num(radians(deg))}$"
+    else:
+        problem = f"Evaluate $\\arc{func}\\left({latex}\\right)$ in degrees."
+        solution = f"${deg}$"
 
-    ranges = {"sin": r"-90^\circ \le \theta \le 90^\circ",
-              "cos": r"0^\circ \le \theta \le 180^\circ",
-              "tan": r"-90^\circ < \theta < 90^\circ"}
+    ranges = {"sin": rf"{a(-90)} \le \theta \le {a(90)}",
+              "cos": rf"0 \le \theta \le {a(180)}",
+              "tan": rf"{a(-90)} < \theta < {a(90)}"}
     s = Steps()
     s.step(f"$\\arc{func}\\left({latex}\\right)$ is the angle $\\theta$ in the "
            f"range ${ranges[func]}$ with $\\{func}\\theta = {latex}$.")
     if value >= 0:
-        s.step(f"From the special angles, $\\{func} {deg}^\\circ = {latex}$, and "
-               f"${deg}^\\circ$ is in the range.",
-               rf"\{func} {deg}^\circ = {latex}")
+        s.step(f"From the special angles, $\\{func} {a(deg)} = {latex}$, and "
+               f"${a(deg)}$ is in the range.",
+               rf"\{func} {a(deg)} = {latex}")
     else:
         ref = abs(deg) if func != "cos" else 180 - deg
         positive = latex.lstrip("-")
-        s.step(f"Ignore the sign first: $\\{func} {ref}^\\circ = {positive}$, so "
-               f"the reference angle is ${ref}^\\circ$.")
+        s.step(f"Ignore the sign first: $\\{func} {a(ref)} = {positive}$, so "
+               f"the reference angle is ${a(ref)}$.")
         if func == "cos":
-            s.step("In this range cosine is negative only for angles past "
-                   "$90^\\circ$, so subtract the reference angle from $180^\\circ$.",
-                   rf"\theta = 180^\circ - {ref}^\circ = {deg}^\circ")
+            s.step(f"In this range cosine is negative only for angles past "
+                   f"${a(90)}$, so subtract the reference angle from ${a(180)}$.",
+                   rf"\theta = {a(180)} - {a(ref)} = {a(deg)}")
         else:
             s.step(f"In this range {_FN_NAMES[func]} is negative only for negative "
                    f"angles, so take the negative of the reference angle.",
-                   rf"\theta = -{ref}^\circ")
-    s.answer(solution)
+                   rf"\theta = {a(-ref)}")
+    if unit == RADIANS:
+        _radian_decimals(s, [deg])
+        s.answer(solution, lead=_ROUND_LEAD)
+    else:
+        s.answer(solution)
     return problem, solution, s.done()
 
 
@@ -535,21 +584,51 @@ def pc_solve_trig_equation():
         latex, value = random.choice(_SIN_COS_VALUES)
         fn = sin if func == "sin" else cos
         sols = _solve_trig(fn, value, False)
+    unit = angle_unit()
     problem = (
-        f"Solve $\\{func}(x) = {latex}$ for $x$ in $[0, 360)$ degrees. "
-        f"List all solutions in degrees, comma-separated and in increasing "
-        f"order."
+        f"Solve $\\{func}(x) = {latex}$ for $x$ in {_full_turn(unit)}. "
+        f"{_list_solutions(unit)}"
     )
-    solution = "$" + ", ".join(str(d) for d in sorted(sols)) + "$"
+    solution = _solution_list(sols, unit)
     s = Steps()
-    _trig_equation_steps(s, func, latex, value, sols)
-    s.answer(solution)
+    _trig_equation_steps(s, func, latex, value, sols, unit)
+    _close_solution_list(s, sols, solution, unit)
     return problem, solution, s.done()
 
 
-def _trig_equation_steps(s, func, latex, value, sols):
-    """Steps solving ``func(x) = value`` on ``[0, 360)`` via the reference angle."""
-    listed = ", ".join(f"{d}^\\circ" for d in sorted(sols))
+def _full_turn(unit):
+    """The interval ``[0, 360)`` degrees, or ``[0, 2\\pi)``, as problem text."""
+    return "$[0, 2\\pi)$" if unit == RADIANS else "$[0, 360)$ degrees"
+
+
+def _list_solutions(unit):
+    """The problem's instruction for typing a list of angle solutions in `unit`."""
+    if unit == RADIANS:
+        return ("List all solutions in radians, comma-separated and in increasing "
+                "order, each rounded to the nearest thousandth.")
+    return "List all solutions in degrees, comma-separated and in increasing order."
+
+
+def _solution_list(degs, unit):
+    """Angle solutions (whole degrees) as the typed answer: ``30, 150`` or ``0.524, 2.618``."""
+    if unit == RADIANS:
+        return "$" + ", ".join(_num(radians(d)) for d in sorted(degs)) + "$"
+    return "$" + ", ".join(str(d) for d in sorted(degs)) + "$"
+
+
+def _close_solution_list(s, degs, solution, unit):
+    """End a trig equation's steps on its solutions, as decimals in radian mode."""
+    if unit == RADIANS and any(degs):
+        _radian_decimals(s, sorted(degs))
+        s.answer(solution, lead="Rounded to the nearest thousandth, the answer is")
+    else:
+        s.answer(solution)
+
+
+def _trig_equation_steps(s, func, latex, value, sols, unit="degrees"):
+    """Steps solving ``func(x) = value`` on a full turn via the reference angle."""
+    a = lambda d: angle_tex(d, unit)  # noqa: E731
+    listed = ", ".join(a(d) for d in sorted(sols))
     if value == 0 or (func != "tan" and abs(value) == 1):
         if func == "tan":
             where = "where the $y$-coordinate is $0$ (since $\\tan x = \\frac{y}{x}$)"
@@ -560,15 +639,15 @@ def _trig_equation_steps(s, func, latex, value, sols):
                f"only on an axis, {where}.", rf"x = {listed}")
         return
     ref = round(degrees({"sin": asin, "cos": acos, "tan": atan}[func](abs(value))))
-    s.step(f"First find the reference angle: $\\{func} {ref}^\\circ = "
-           f"{latex.lstrip('-')}$, so it is ${ref}^\\circ$.")
+    s.step(f"First find the reference angle: $\\{func} {a(ref)} = "
+           f"{latex.lstrip('-')}$, so it is ${a(ref)}$.")
     quadrants = _POSITIVE_IN[func] if value > 0 else tuple(
         q for q in (1, 2, 3, 4) if q not in _POSITIVE_IN[func])
     sign = "positive" if value > 0 else "negative"
     names = " and ".join(_QUADRANT_NAMES[q] for q in quadrants)
-    forms = {1: f"{ref}^\\circ", 2: f"180^\\circ - {ref}^\\circ = {180 - ref}^\\circ",
-             3: f"180^\\circ + {ref}^\\circ = {180 + ref}^\\circ",
-             4: f"360^\\circ - {ref}^\\circ = {360 - ref}^\\circ"}
+    forms = {1: a(ref), 2: f"{a(180)} - {a(ref)} = {a(180 - ref)}",
+             3: f"{a(180)} + {a(ref)} = {a(180 + ref)}",
+             4: f"{a(360)} - {a(ref)} = {a(360 - ref)}"}
     s.step(f"{_FN_NAMES[func].capitalize()} is {sign} in Quadrants {names}. Place "
            f"the reference angle in each.",
            r",\quad ".join(f"x = {forms[q]}" for q in quadrants))
@@ -594,10 +673,12 @@ def pc_polar_to_rectangular(max_r=10):
     r = random.randint(1, max_r)
     theta = random.choice([0, 30, 45, 60, 90, 120, 135, 150, 180,
                             210, 225, 240, 270, 300, 315, 330])
+    unit = angle_unit()
+    a = lambda d: angle_tex(d, unit)  # noqa: E731
     x = r * cos(radians(theta))
     y = r * sin(radians(theta))
     problem = (
-        f"Convert the polar coordinates $(r, \\theta) = ({r}, {theta}^\\circ)$ "
+        f"Convert the polar coordinates $(r, \\theta) = ({r}, {a(theta)})$ "
         f"to rectangular coordinates, rounded to the nearest thousandth. "
         f"Format your answer as (x, y)."
     )
@@ -607,16 +688,17 @@ def pc_polar_to_rectangular(max_r=10):
     s.step("Convert polar to rectangular coordinates with these formulas.",
            r"x = r\cos\theta, \quad y = r\sin\theta")
     if _quadrant(theta) is None:
-        s.step(f"${theta}^\\circ$ lies on an axis, so its cosine and sine are "
+        s.step(f"${a(theta)}$ lies on an axis, so its cosine and sine are "
                f"$0$ or $\\pm 1$.")
     else:
-        s.step(f"${theta}^\\circ$ is in Quadrant {_QUADRANT_NAMES[_quadrant(theta)]} "
-               f"with reference angle ${_ref_angle(theta)}^\\circ$, which fixes the "
+        s.step(f"${a(theta)}$ is in Quadrant {_QUADRANT_NAMES[_quadrant(theta)]} "
+               f"with reference angle ${a(_ref_angle(theta))}$, which fixes the "
                f"signs of its cosine and sine.")
     for name, fn in (("x", "cos"), ("y", "sin")):
         exact = _exact_trig(fn, theta)
+        arg = a(theta) if unit != RADIANS or theta == 0 else rf"\left({a(theta)}\right)"
         s.step(f"Find ${name}$.",
-               rf"{name} = {r}\{fn} {theta}^\circ = {r} \cdot {_wrap(_s_tex(exact))}"
+               rf"{name} = {r}\{fn} {arg} = {r} \cdot {_wrap(_s_tex(exact))}"
                rf" = {_approx(_s_scale(exact, r))}")
     s.answer(solution)
     return problem, solution, s.done()
@@ -634,17 +716,25 @@ def pc_rectangular_to_polar(max_coord=10):
         y = random.randint(-max_coord, max_coord)
         if x != 0 or y != 0:
             break
+    unit = angle_unit()
+    a = lambda d: angle_tex(d, unit)  # noqa: E731
     r = hypot(x, y)
     theta = degrees(atan2(y, x))
     if theta < 0:
         theta += 360
+    # The angle as served: degrees, or radians (computed from atan2 directly,
+    # not converted from the degree value, so nothing is rounded twice).
+    served = theta if unit != RADIANS else atan2(y, x) % (2 * pi)
+    # The degree sign after a decimal angle in the steps; radians have none.
+    deg = "" if unit == RADIANS else r"^\circ"
+    turn = r"2\pi" if unit == RADIANS else "360"
     problem = (
         f"Convert the rectangular coordinates $(x, y) = ({x}, {y})$ to polar "
-        f"coordinates $(r, \\theta)$ with $\\theta$ in degrees, "
-        f"$0 \\le \\theta < 360$, rounded to the nearest thousandth. "
+        f"coordinates $(r, \\theta)$ with $\\theta$ in {unit_word(unit)}, "
+        f"$0 \\le \\theta < {turn}$, rounded to the nearest thousandth. "
         f"Format your answer as (r, theta)."
     )
-    solution = f"({_pt(r)}, {_pt(theta)})"
+    solution = f"({_pt(r)}, {_pt(served)})"
 
     s = Steps()
     r_sq = x * x + y * y
@@ -655,19 +745,30 @@ def pc_rectangular_to_polar(max_coord=10):
         axis = {(1, 0): ("positive $x$", 0), (0, 1): ("positive $y$", 90),
                 (-1, 0): ("negative $x$", 180), (0, -1): ("negative $y$", 270)}
         where, angle = axis[((x > 0) - (x < 0), (y > 0) - (y < 0))]
-        s.step(f"The point lies on the {where}-axis, so $\\theta = {angle}^\\circ$.")
+        if unit == RADIANS and angle:
+            s.step(f"The point lies on the {where}-axis, so $\\theta = {a(angle)} "
+                   f"\\approx {_num(radians(angle))}$.")
+        else:
+            s.step(f"The point lies on the {where}-axis, so $\\theta = {a(angle)}$.")
     else:
         alpha = degrees(atan2(abs(y), abs(x)))
         ratio = _tex_fraction(Fraction(abs(y), abs(x)))
         a_rel = "=" if abs(alpha - round(alpha)) < 1e-9 else r"\approx"
-        s.step("Find the reference angle $\\alpha$ from $\\tan\\alpha = "
-               "\\left|\\frac{y}{x}\\right|$.",
-               rf"\alpha = \tan^{{-1}}\left({ratio}\right) {a_rel} {_num(alpha)}^\circ")
+        if unit == RADIANS:
+            # Only a 45-degree reference angle is exact here (|x| = |y|).
+            alpha_tex = _num(atan2(abs(y), abs(x)))
+            if a_rel == "=":
+                alpha_tex = rf"{a(round(alpha))} \approx {alpha_tex}"
+        else:
+            alpha_tex = f"{_num(alpha)}{deg}"
+        s.step(f"Find the reference angle $\\alpha$ from $\\tan\\alpha = "
+               f"\\left|\\frac{{y}}{{x}}\\right|${' (calculator in radian mode)' if unit == RADIANS else ''}.",
+               rf"\alpha = \tan^{{-1}}\left({ratio}\right) {a_rel} {alpha_tex}")
         quadrant = int(_quadrant(theta))
-        forms = {1: r"\theta = \alpha", 2: r"\theta = 180^\circ - \alpha",
-                 3: r"\theta = 180^\circ + \alpha", 4: r"\theta = 360^\circ - \alpha"}
+        forms = {1: r"\theta = \alpha", 2: rf"\theta = {a(180)} - \alpha",
+                 3: rf"\theta = {a(180)} + \alpha", 4: rf"\theta = {a(360)} - \alpha"}
         s.step(f"The point $({x}, {y})$ is in Quadrant {_QUADRANT_NAMES[quadrant]}.",
-               rf"{forms[quadrant]} {a_rel} {_num(theta)}^\circ")
+               rf"{forms[quadrant]} {a_rel} {_num(served)}{deg}")
     s.answer(solution)
     return problem, solution, s.done()
 
@@ -918,14 +1019,21 @@ _UNIT_ANGLES = [
 _TAN_ANGLES = [pair for pair in _UNIT_ANGLES if pair not in ((1, 2), (3, 2))]
 
 
-def _unit_circle_steps(fn, num, den, solution):
+def _unit_circle_angle(num, den, unit):
+    """The standard angle ``num/den * pi`` as a problem shows it in `unit`."""
+    return _angle_latex(num, den) if unit == RADIANS else angle_tex(num * 180 // den, unit)
+
+
+def _unit_circle_steps(fn, num, den, solution, unit=RADIANS):
     """Steps evaluating ``fn`` at ``num/den * pi`` via degrees and the reference angle."""
-    angle = _angle_latex(num, den)
+    angle = _unit_circle_angle(num, den, unit)
     deg = num * 180 // den
     s = Steps()
     if num == 0:
-        s.step("The angle $0$ points along the positive $x$-axis, at the point "
+        s.step(f"The angle ${angle}$ points along the positive $x$-axis, at the point "
                "$(1, 0)$ of the unit circle.")
+    elif unit != RADIANS:
+        _reference_step(s, fn, deg)
     else:
         s.step("Convert to degrees by multiplying by $\\frac{180^\\circ}{\\pi}$.",
                rf"{angle} \cdot \frac{{180^\circ}}{{\pi}} = {deg}^\circ")
@@ -945,12 +1053,13 @@ def pc_unit_circle_point():
     Give the point ``(cos theta, sin theta)`` at a standard angle. Irrational
     coordinates are rounded to the nearest thousandth.
     """
+    unit = angle_unit(RADIANS)
     num, den = random.choice(_UNIT_ANGLES)
     theta = num * pi / den
     x, y = cos(theta), sin(theta)
     problem = (
         f"Give the coordinates $(x, y)$ of the point on the unit circle at "
-        f"angle $\\theta = {_angle_latex(num, den)}$. Round each coordinate to "
+        f"angle $\\theta = {_unit_circle_angle(num, den, unit)}$. Round each coordinate to "
         f"the nearest thousandth if it is irrational. Format your answer as "
         f"(x, y)."
     )
@@ -961,7 +1070,7 @@ def pc_unit_circle_point():
     s = Steps()
     s.step("The point on the unit circle at angle $\\theta$ is "
            "$(\\cos\\theta, \\sin\\theta)$.")
-    if num:
+    if num and unit == RADIANS:
         s.step("Convert to degrees by multiplying by $\\frac{180^\\circ}{\\pi}$.",
                rf"{_angle_latex(num, den)} \cdot \frac{{180^\circ}}{{\pi}} = {deg}^\circ")
     if _quadrant(deg) is None:
@@ -987,14 +1096,15 @@ def pc_unit_circle_sin():
 
     Evaluate ``sin(theta)`` at a standard angle; irrational values are rounded.
     """
+    unit = angle_unit(RADIANS)
     num, den = random.choice(_UNIT_ANGLES)
     value = sin(num * pi / den)
     problem = (
-        f"Evaluate $\\sin\\left({_angle_latex(num, den)}\\right)$. Round your "
+        f"Evaluate $\\sin\\left({_unit_circle_angle(num, den, unit)}\\right)$. Round your "
         f"answer to the nearest thousandth if it is irrational."
     )
     solution = f"${_num(value)}$"
-    return problem, solution, _unit_circle_steps("sin", num, den, solution)
+    return problem, solution, _unit_circle_steps("sin", num, den, solution, unit)
 
 
 @register
@@ -1004,14 +1114,15 @@ def pc_unit_circle_cos():
 
     Evaluate ``cos(theta)`` at a standard angle; irrational values are rounded.
     """
+    unit = angle_unit(RADIANS)
     num, den = random.choice(_UNIT_ANGLES)
     value = cos(num * pi / den)
     problem = (
-        f"Evaluate $\\cos\\left({_angle_latex(num, den)}\\right)$. Round your "
+        f"Evaluate $\\cos\\left({_unit_circle_angle(num, den, unit)}\\right)$. Round your "
         f"answer to the nearest thousandth if it is irrational."
     )
     solution = f"${_num(value)}$"
-    return problem, solution, _unit_circle_steps("cos", num, den, solution)
+    return problem, solution, _unit_circle_steps("cos", num, den, solution, unit)
 
 
 @register
@@ -1022,14 +1133,15 @@ def pc_unit_circle_tan():
     Evaluate ``tan(theta)`` at a standard angle where it is defined (pi/2 and
     3*pi/2 are excluded); irrational values are rounded.
     """
+    unit = angle_unit(RADIANS)
     num, den = random.choice(_TAN_ANGLES)
     value = tan(num * pi / den)
     problem = (
-        f"Evaluate $\\tan\\left({_angle_latex(num, den)}\\right)$. Round your "
+        f"Evaluate $\\tan\\left({_unit_circle_angle(num, den, unit)}\\right)$. Round your "
         f"answer to the nearest thousandth if it is irrational."
     )
     solution = f"${_num(value)}$"
-    return problem, solution, _unit_circle_steps("tan", num, den, solution)
+    return problem, solution, _unit_circle_steps("tan", num, den, solution, unit)
 
 
 # ----------------- quadratic-form trigonometric equation -----------------
@@ -1075,6 +1187,7 @@ def pc_trig_quadratic():
     Roots are drawn from the rational unit-circle values, so every solution is
     an integer number of degrees.
     """
+    unit = angle_unit()
     func = random.choice(["sin", "cos"])
     while True:
         r1 = random.choice(_QUADRATIC_ROOTS)
@@ -1098,11 +1211,11 @@ def pc_trig_quadratic():
         sols.update(_degree_solutions(func, float(r)))
     equation = _format_quadratic_trig(a, b, c, func)
     problem = (
-        f"Solve ${equation} = 0$ for $x$ in $[0, 360)$ degrees by letting "
-        f"$u = \\{func}(x)$ (the equation is quadratic in $u$). List all "
-        f"solutions in degrees, comma-separated and in increasing order."
+        f"Solve ${equation} = 0$ for $x$ in {_full_turn(unit)} by letting "
+        f"$u = \\{func}(x)$ (the equation is quadratic in $u$). "
+        f"{_list_solutions(unit)}"
     )
-    solution = "$" + ", ".join(str(d) for d in sorted(sols)) + "$"
+    solution = _solution_list(sols, unit)
 
     roots = sorted({r1, r2})
     factors = [_u_factor(r) for r in roots]
@@ -1121,12 +1234,12 @@ def pc_trig_quadratic():
            r" \quad\text{or}\quad ".join(f"u = {_tex_fraction(r)}" for r in roots))
     lines = []
     for r in roots:
-        degs = ", ".join(f"{d}^\\circ" for d in _degree_solutions(func, float(r)))
+        degs = ", ".join(angle_tex(d, unit) for d in _degree_solutions(func, float(r)))
         lines.append(rf"\{func}(x) = {_tex_fraction(r)} &\Rightarrow x = {degs}")
     s.step(f"Replace $u$ with $\\{func}(x)$ and solve each equation on "
-           f"$[0^\\circ, 360^\\circ)$ using the unit circle.",
+           f"$[0, {angle_tex(360, unit)})$ using the unit circle.",
            r"\begin{aligned}" + r" \\ ".join(lines) + r"\end{aligned}")
-    s.answer(solution)
+    _close_solution_list(s, sols, solution, unit)
     return problem, solution, s.done()
 
 

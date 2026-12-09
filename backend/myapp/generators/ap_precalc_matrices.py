@@ -1,13 +1,12 @@
-"""Solveki-local generators filling gaps in AP Precalculus Unit 4 (parametric functions, conics, vectors and matrices).
+"""Solveki-local generators filling gaps in AP Precalculus Unit 4 (parametric functions, conics and vectors).
 
 Every generator here takes no required arguments, is decorated with
 ``@register``, and returns ``(problem, solution, steps)``: LaTeX strings plus a
 step-by-step explanation built with ``_steps.Steps``. Never seed ``random``
 inside a generator.
 
-Matrices may appear in the problem (rendered by katex), but every answer is a
-single number, an ``a/b`` fraction, an ``(x, y)`` pair, a comma-separated
-list, or a conic name, so it can be typed.
+Every answer is a single number, an ``a/b`` fraction, an ``(x, y)`` pair, a
+comma-separated list, or a conic name, so it can be typed.
 """
 import random
 from fractions import Fraction
@@ -15,6 +14,7 @@ from math import cos, hypot, isqrt, radians, sin
 
 from ._registry import register
 from ._variants import with_variants
+from . import _accept as accept
 from ._format import num as _num, frac_from as _frac_from, pair as _pair
 from ._steps import Steps, paren, tex_frac
 
@@ -24,16 +24,6 @@ _FRAC_HINT = "Express your answer as a fraction in the form a/b, or an integer."
 
 
 # ----------------------------- rendering helpers -----------------------------
-
-def _matrix(rows):
-    r"""A ``bmatrix`` from a list of rows: ``[[1, 2], [3, 4]]``."""
-    body = r" \\ ".join(" & ".join(str(v) for v in row) for row in rows)
-    return rf"\begin{{bmatrix}} {body} \end{{bmatrix}}"
-
-
-def _col(*values):
-    """A column vector as a ``bmatrix``."""
-    return _matrix([[v] for v in values])
 
 
 def _combo(terms):
@@ -125,28 +115,6 @@ def _square_shift(var, center):
     return f"({var}{'-' if center > 0 else '+'}{abs(center)})^2"
 
 
-def _mat_vec(m, v):
-    """The product of a 2x2 matrix and a 2-vector."""
-    return (m[0][0] * v[0] + m[0][1] * v[1], m[1][0] * v[0] + m[1][1] * v[1])
-
-
-def _mat_mul(a, b):
-    """The 2x2 matrix product ``ab``."""
-    return [[sum(a[i][k] * b[k][j] for k in range(2)) for j in range(2)] for i in range(2)]
-
-
-def _det(m):
-    return m[0][0] * m[1][1] - m[0][1] * m[1][0]
-
-
-def _product_step(s, m, v, text, name="M"):
-    """A step multiplying matrix ``m`` by column ``v``, row by row."""
-    rows = [rf"{r[0]} \cdot {paren(v[0])} + {paren(r[1])} \cdot {paren(v[1])}" for r in m]
-    out = _mat_vec(m, v)
-    s.step(text, rf"{name}{_col(*v)} = {_matrix(m)}{_col(*v)} = {_col(*rows)} = {_col(*out)}")
-    return out
-
-
 # Named linear transformations: (description, matrix). The dilation's scale
 # factor is filled in when one is drawn.
 _NAMED = [
@@ -157,22 +125,6 @@ _NAMED = [
     ("a reflection over the $y$-axis", [[-1, 0], [0, 1]]),
     ("a reflection over the line $y = x$", [[0, 1], [1, 0]]),
 ]
-
-
-def _named_transform(max_scale=4):
-    """A random named transformation, sometimes a dilation: ``(desc, matrix)``."""
-    if random.random() < 1 / 7:
-        k = random.randint(2, max_scale)
-        return (f"a dilation centered at the origin with scale factor ${k}$",
-                [[k, 0], [0, k]])
-    return random.choice(_NAMED)
-
-
-def _random_matrix(lo, hi, invertible=True):
-    while True:
-        m = [[random.randint(lo, hi) for _ in range(2)] for _ in range(2)]
-        if (_det(m) != 0) if invertible else any(any(r) for r in m):
-            return m
 
 
 # --------------------------------- generators --------------------------------
@@ -455,9 +407,9 @@ def pc_classify_conic(max_center=4):
     if random.random() < 0.3:
         A, C, D, E, F = -A, -C, -D, -E, -F
     general = _combo([(A, "x^2"), (C, "y^2"), (D, "x"), (E, "y"), (F, "")])
-    problem = (f"Classify the conic section ${general}=0$. Answer circle, ellipse, parabola, "
-               f"or hyperbola (if it is a circle, answer circle).")
-    solution = kind
+    problem = f"Classify the conic section ${general}=0$. (If it is a circle, choose circle.)"
+    forms = accept.choice(kind, ["circle", "ellipse", "parabola", "hyperbola"])
+    solution = forms[0]
 
     s = Steps()
     s.step("With no $xy$-term, the type of conic depends only on $A$ and $C$, the "
@@ -476,7 +428,7 @@ def pc_classify_conic(max_center=4):
         s.step("$A$ and $C$ have opposite signs, so the conic is a hyperbola.",
                f"AC = {A * C} < 0")
     s.answer(solution, lead="So the conic is an" if kind == "ellipse" else "So the conic is a")
-    return problem, solution, s.done()
+    return problem, solution, s.done(), forms[1:]
 
 
 # Exact cosines of the reference angles 0, 30, 45, 60, 90 degrees (the sine of
@@ -623,221 +575,3 @@ def pc_vector_valued_function(min_coef=-4, max_coef=4, max_t=5):
     return problem, solution, s.done()
 
 
-@register
-@with_variants
-def pc_inverse_matrix_entry(min_v=-5, max_v=5):
-    r"""Entry of an Inverse Matrix
-
-    | Ex. Problem | Ex. Solution |
-    | --- | --- |
-    | Let $A = \begin{bmatrix} 2 & 1 \\ 5 & 3 \end{bmatrix}$. Find the entry in row 1, column 2 of $A^{-1}$. | -1 |
-    | Let $A = \begin{bmatrix} 4 & 2 \\ 1 & 3 \end{bmatrix}$. Find the entry in row 2, column 2 of $A^{-1}$. | 2/5 |
-
-    AP Precalculus 4.11. A random invertible 2x2 integer matrix; the answer is
-    one entry of ``A^{-1} = (1/det) [[d, -b], [-c, a]]`` as a reduced fraction.
-    """
-    m = _random_matrix(min_v, max_v)
-    (a, b), (c, d) = m
-    det = _det(m)
-    adj = [[d, -b], [-c, a]]
-    i, j = random.randint(1, 2), random.randint(1, 2)
-    entry = Fraction(adj[i - 1][j - 1], det)
-    problem = (f"Let $A = {_matrix(m)}$. Find the entry in row {i}, column {j} of the inverse "
-               f"matrix $A^{{-1}}$. {_FRAC_HINT}")
-    solution = _frac_from(entry)
-
-    s = Steps()
-    s.formula(r"The inverse of $\begin{bmatrix} a & b \\ c & d \end{bmatrix}$",
-              r"\frac{1}{ad - bc}\begin{bmatrix} d & -b \\ -c & a \end{bmatrix}")
-    s.step("Find the determinant. It isn't $0$, so $A$ is invertible.",
-           rf"ad - bc = {a} \cdot {paren(d)} - {paren(b)} \cdot {paren(c)} = {det}")
-    s.step("Swap $a$ and $d$, and negate $b$ and $c$.",
-           rf"A^{{-1}} = \frac{{1}}{{{det}}}{_matrix(adj)}")
-    s.step(f"The row {i}, column {j} entry is ${adj[i - 1][j - 1]}$ divided by ${det}$.",
-           rf"{tex_frac(adj[i - 1][j - 1], det)} = {_tex_fr(entry)}")
-    s.answer(solution)
-    return problem, solution, s.done()
-
-
-@register
-@with_variants
-def pc_matrix_transform_point(min_v=-4, max_v=4, max_coord=5):
-    r"""Apply a Matrix Transformation to a Point
-
-    | Ex. Problem | Ex. Solution |
-    | --- | --- |
-    | $L$ has matrix $\begin{bmatrix} 2 & 1 \\ 0 & -1 \end{bmatrix}$. Find the image of $(3, 4)$. | (10, -4) |
-    | $L$ is a counterclockwise rotation of $90^\circ$ about the origin. Find the image of $(3, 4)$. | (-4, 3) |
-
-    AP Precalculus 4.12. Multiplies the point (as a column vector) by a
-    random 2x2 matrix, or by the matrix of a named rotation, reflection, or
-    dilation that the student must recall.
-    """
-    point = (random.randint(-max_coord, max_coord), random.randint(-max_coord, max_coord))
-    s = Steps()
-    if random.random() < 0.5:
-        desc, m = _named_transform()
-        problem = (f"The linear transformation $L$ is {desc}. Find the image of the point "
-                   f"$({point[0]}, {point[1]})$ under $L$. {_PAIR_HINT}")
-        s.step(f"The matrix for {desc} is:", f"M = {_matrix(m)}")
-    else:
-        m = _random_matrix(min_v, max_v, invertible=False)
-        problem = (f"The linear transformation $L$ has matrix $M = {_matrix(m)}$. Find the image "
-                   f"of the point $({point[0]}, {point[1]})$ under $L$. {_PAIR_HINT}")
-        s.step("To apply a matrix transformation, write the point as a column vector and "
-               "multiply it on the left by the matrix.")
-    image = _product_step(s, m, point, "Multiply: each row of $M$ times the column vector "
-                                       "gives one coordinate of the image.")
-    solution = _pair(*image)
-    s.answer(solution)
-    return problem, solution, s.done()
-
-
-@register
-@with_variants
-def pc_matrix_composition(min_v=-3, max_v=3, max_coord=5, max_area=10):
-    r"""Composition and Inverse of Matrix Transformations
-
-    | Ex. Problem | Ex. Solution |
-    | --- | --- |
-    | Apply $A$, then $B$, to $(1, 2)$, where $A = \begin{bmatrix} 1 & 1 \\ 0 & 1 \end{bmatrix}$, $B = \begin{bmatrix} 0 & -1 \\ 1 & 0 \end{bmatrix}$. | (-2, 3) |
-    | $A = \begin{bmatrix} 2 & 1 \\ 1 & 3 \end{bmatrix}$ maps a region of area $4$. Find the image's area. | 20 |
-    | $A = \begin{bmatrix} 2 & 1 \\ 1 & 1 \end{bmatrix}$ maps $P$ to $(5, 3)$. Find $P$. | (2, 1) |
-
-    AP Precalculus 4.13. Composition of two transformations applied to a
-    point (as matrices or as named rotations/reflections/dilations), the area
-    of an image region via ``|det A|``, or undoing a transformation with
-    ``A^{-1}`` (the original point has integer coordinates).
-    """
-    mode = random.choice(["compose", "area", "inverse"])
-    s = Steps()
-    if mode == "compose":
-        point = (random.randint(-max_coord, max_coord), random.randint(-max_coord, max_coord))
-        p_tex = f"$({point[0]}, {point[1]})$"
-        if random.random() < 0.5:
-            (desc_a, a), (desc_b, b) = _named_transform(3), _named_transform(3)
-            problem = (f"The point {p_tex} is first transformed by {desc_a}, and the result "
-                       f"is then transformed by {desc_b}. Find the final image. {_PAIR_HINT}")
-            s.step("Write the matrix for each transformation.",
-                   rf"A = {_matrix(a)}, \quad B = {_matrix(b)}")
-        else:
-            a = _random_matrix(min_v, max_v, invertible=False)
-            b = _random_matrix(min_v, max_v, invertible=False)
-            problem = (f"Let $A = {_matrix(a)}$ and $B = {_matrix(b)}$. The point {p_tex} is "
-                       f"transformed by $A$, and the result is then transformed by $B$. "
-                       f"Find the final image. {_PAIR_HINT}")
-            s.step("Applying $A$ first and then $B$ means computing $B(AP)$, which is the "
-                   "composition $(BA)P$.")
-        mid = _product_step(s, a, point, "Apply $A$ first.", name="A")
-        final = _product_step(s, b, mid, "Then apply $B$ to that result.", name="B")
-        solution = _pair(*final)
-    elif mode == "area":
-        m = _random_matrix(min_v - 1, max_v + 1)
-        det = _det(m)
-        area = random.randint(2, max_area)
-        shape = random.choice(["a triangle", "a square", "a region"])
-        (a, b), (c, d) = m
-        s.step("A linear transformation with matrix $A$ multiplies every area by "
-               r"$|\det A|$.")
-        s.step("Find the determinant.",
-               rf"\det A = {a} \cdot {paren(d)} - {paren(b)} \cdot {paren(c)} = {det}")
-        if random.random() < 0.5:
-            problem = (f"The linear transformation with matrix $A = {_matrix(m)}$ is applied to "
-                       f"{shape} with area ${area}$. What is the area of the image?")
-            solution = str(abs(det) * area)
-            s.step("Multiply the original area by the scale factor.",
-                   rf"|{det}| \cdot {area} = {solution}")
-        else:
-            problem = (f"By what factor does the linear transformation with matrix "
-                       f"$A = {_matrix(m)}$ scale areas?")
-            solution = str(abs(det))
-            s.step("The area scale factor is the absolute value of the determinant.",
-                   rf"|{det}| = {solution}")
-    else:
-        m = _random_matrix(min_v, max_v)
-        (a, b), (c, d) = m
-        det = _det(m)
-        point = (random.randint(-max_coord, max_coord), random.randint(-max_coord, max_coord))
-        image = _mat_vec(m, point)
-        adj = [[d, -b], [-c, a]]
-        problem = (f"The linear transformation with matrix $A = {_matrix(m)}$ maps a point $P$ "
-                   f"to $({image[0]}, {image[1]})$. Find $P$. {_PAIR_HINT}")
-        solution = _pair(*point)
-        s.step("Undo the transformation with the inverse matrix: if $AP = Q$, then "
-               "$P = A^{-1}Q$.")
-        s.step("Find the inverse: swap $a$ and $d$, negate $b$ and $c$, and divide by the "
-               "determinant.",
-               rf"\det A = {det}, \quad A^{{-1}} = \frac{{1}}{{{det}}}{_matrix(adj)}")
-        scaled = _mat_vec(adj, image)
-        s.step("Multiply $A^{-1}$ by the image.",
-               rf"P = \frac{{1}}{{{det}}}{_matrix(adj)}{_col(*image)} = "
-               rf"\frac{{1}}{{{det}}}{_col(*scaled)} = {_col(*point)}")
-    s.answer(solution)
-    return problem, solution, s.done()
-
-
-# Markov-chain contexts: (people, state 1, state 2, time step).
-_MARKOV_CONTEXTS = [
-    ("customers", "Store A", "Store B", "week"),
-    ("subscribers", "Service X", "Service Y", "month"),
-    ("bikes", "the North station", "the South station", "day"),
-    ("members", "Gym P", "Gym Q", "month"),
-]
-
-
-def _dec(percent):
-    """A whole percent as a decimal string: 70 -> 0.7."""
-    return _num(Fraction(percent, 100))
-
-
-@register
-@with_variants
-def pc_markov_transition(min_stay=50, max_stay=90, max_count=9):
-    r"""Two-State Markov Transition
-
-    | Ex. Problem | Ex. Solution |
-    | --- | --- |
-    | Each week $80\%$ of Store A's customers stay and $30\%$ of Store B's switch to A. A has 500, B has 500. How many at A after 1 week? | 550 |
-
-    AP Precalculus 4.14. A 2x2 transition matrix described in words, applied
-    to an initial distribution once or twice. Percents are multiples of 10 and
-    counts multiples of 100, so every count stays a whole number.
-    """
-    people, s1, s2, period = random.choice(_MARKOV_CONTEXTS)
-    stay1 = random.randrange(min_stay, max_stay + 1, 10)
-    switch2 = random.randrange(10, 60, 10)
-    n1, n2 = 100 * random.randint(1, max_count), 100 * random.randint(1, max_count)
-    steps_n = random.choice([1, 2])
-    target = random.choice([0, 1])
-    names = (s1, s2)
-
-    # Column-stochastic T: column j is where state j's people go.
-    T = [[Fraction(stay1, 100), Fraction(switch2, 100)],
-         [Fraction(100 - stay1, 100), Fraction(100 - switch2, 100)]]
-    T_tex = [[_dec(stay1), _dec(switch2)], [_dec(100 - stay1), _dec(100 - switch2)]]
-    states = [(n1, n2)]
-    for _ in range(steps_n):
-        states.append(tuple(int(v) for v in _mat_vec(T, states[-1])))
-    answer = states[-1][target]
-
-    when = f"after 1 {period}" if steps_n == 1 else f"after 2 {period}s"
-    problem = (f"Each {period}, ${stay1}\\%$ of the {people} at {s1} stay there and the rest move "
-               f"to {s2}, while ${switch2}\\%$ of the {people} at {s2} move to {s1} and the rest "
-               f"stay. Right now {s1} has ${n1}$ {people} and {s2} has ${n2}$. How many {people} "
-               f"will be at {names[target]} {when}?")
-    solution = str(answer)
-
-    s = Steps()
-    s.step(f"Write the transition matrix $T$. Column 1 is where {s1}'s {people} go and column 2 "
-           f"is where {s2}'s go; each column sums to $1$.", f"T = {_matrix(T_tex)}")
-    s.step("Write the current distribution as a column vector.", rf"x_0 = {_col(n1, n2)}")
-    for k in range(1, steps_n + 1):
-        (p1, p2), (q1, q2) = states[k - 1], states[k]
-        rows = [rf"{T_tex[0][0]}({p1}) + {T_tex[0][1]}({p2})",
-                rf"{T_tex[1][0]}({p1}) + {T_tex[1][1]}({p2})"]
-        s.step(f"Multiply by $T$ to get the distribution after {k} {period}"
-               f"{'' if k == 1 else 's'}.",
-               rf"x_{k} = T x_{k - 1} = {_col(*rows)} = {_col(q1, q2)}")
-    s.step(f"The {'first' if target == 0 else 'second'} entry is the number at {names[target]}.")
-    s.answer(solution)
-    return problem, solution, s.done()

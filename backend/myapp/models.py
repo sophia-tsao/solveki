@@ -148,12 +148,28 @@ class AnswerRecord(models.Model):
     `seconds` is the client-measured time from the card appearing to the
     student answering it, capped server-side so a tab left open doesn't count
     as hours of review; 0 when the client didn't report it.
+
+    `hidden_ms`, `blur_ms` and `panel_opens` summarize the page-focus
+    measurements over that same span (see `activity_signals`): time the page
+    was hidden, time it was visible but unfocused, and how many times a
+    browser side panel (e.g. Google Lens) appeared to open. `unusual` marks a
+    correct answer that came after leaving the page or opening a panel; it
+    feeds `ActivityFlag`. `assignment` is the deck's assignment (null for the
+    review deck). All default to empty for cards answered before this existed,
+    and db_default keeps the table insertable by code that predates them.
     """
     user = models.ForeignKey(django_settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="answer_records")
     topic = models.ForeignKey('Topic', on_delete=models.CASCADE, related_name="answer_records")
     date = models.DateField()
     outcome = models.CharField(max_length=20)
     seconds = models.IntegerField(default=0)
+    hidden_ms = models.IntegerField(default=0, db_default=0)
+    blur_ms = models.IntegerField(default=0, db_default=0)
+    panel_opens = models.PositiveSmallIntegerField(default=0, db_default=0)
+    unusual = models.BooleanField(default=False, db_default=False)
+    assignment = models.ForeignKey(
+        'Assignment', null=True, blank=True, on_delete=models.SET_NULL, related_name="answer_records",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -161,6 +177,37 @@ class AnswerRecord(models.Model):
 
     def __str__(self):
         return f"Answer({self.user} -> {self.topic} on {self.date}: {self.outcome})"
+
+class ActivityFlag(models.Model):
+    """A day on which several of a student's correct answers in one deck came
+    right after leaving the page or opening a browser side panel.
+
+    Not a finding of cheating: there are innocent reasons for both, and a
+    second device leaves no trace at all. It only prompts the teacher to check
+    in. One row per (user, date, deck), kept up to date as more cards are
+    answered; creating one bumps `Settings.flag_count`. Raised by
+    `activity_signals.maybe_flag`, never shown to the student.
+    """
+    user = models.ForeignKey(django_settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="activity_flags")
+    date = models.DateField()
+    assignment = models.ForeignKey(
+        'Assignment', null=True, blank=True, on_delete=models.CASCADE, related_name="activity_flags",
+    )
+    unusual_cards = models.PositiveIntegerField()
+    graded_cards = models.PositiveIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "date", "assignment"], name="unique_activity_flag",
+                nulls_distinct=False,
+            ),
+        ]
+        indexes = [models.Index(fields=["date"])]
+
+    def __str__(self):
+        return f"ActivityFlag(user {self.user_id} on {self.date}: {self.unusual_cards}/{self.graded_cards})"
 
 class ProblemReport(models.Model):
     """A student's report that a practice card's question or solution was wrong.
@@ -261,6 +308,15 @@ class Settings(models.Model):
     # db_default keeps the column insertable by code that predates this field
     # (a schema migrated ahead of the deploy broke sign-up without it).
     email_lookup = models.CharField(max_length=64, blank=True, default="", db_default="", db_index=True, editable=False)
+    # The angle unit ("degrees"/"radians") the student last picked on a card
+    # whose problem can be in either; "" until they pick one, which serves each
+    # problem in its generator's own unit. See generators/_angles.py.
+    angle_unit = models.CharField(max_length=10, blank=True, default="", db_default="")
+    # How many `ActivityFlag`s the user has: days on which several correct
+    # answers came after leaving the page or opening a browser side panel. An
+    # admin-only figure, read straight from the database next to the user id;
+    # never sent to the student. See activity_signals.maybe_flag.
+    flag_count = models.PositiveIntegerField(default=0, db_default=0, editable=False)
 
     @classmethod
     def load(cls, user):

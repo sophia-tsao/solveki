@@ -39,7 +39,7 @@ class _Base(SimpleTestCase):
         random.seed(0)
         gen = LOCAL_GENERATORS[name or self.name]
         for _ in range(SAMPLES):
-            problem, solution, _steps = gen(variant=self.variant)
+            problem, solution, _steps = gen(variant=self.variant)[:3]
             yield problem, solution.replace("$", "").strip()
 
     def search(self, pattern, problem):
@@ -391,35 +391,6 @@ class SystemThreeSum(_Base):
             sums = {sum(r[j] for r in rows) for j in range(3)}
             self.assertEqual(len(sums), 1, problem)
             self.assertEqual(Fraction(sum(rhs), sums.pop()), int(solution), problem)
-
-
-def matrix(text):
-    rows = text.split(r"\\")
-    return [[v.strip() for v in row.split("&")] for row in rows]
-
-
-class MatrixCommutator(_Base):
-    name, variant = "alg2_matrix_operation", "commutator_entry"
-
-    def test(self):
-        for problem, solution in self.samples():
-            mats = re.findall(r"\\begin\{bmatrix\}(.*?)\\end\{bmatrix\}", problem)
-            A, B = ([[int(v) for v in row] for row in matrix(m)] for m in mats)
-            i, j = map(int, self.search(r"row (\d), column (\d)", problem).groups())
-            ab = sum(A[i - 1][k] * B[k][j - 1] for k in range(2))
-            ba = sum(B[i - 1][k] * A[k][j - 1] for k in range(2))
-            self.assertEqual(int(solution), ab - ba, problem)
-
-
-class DeterminantSingular(_Base):
-    name, variant = "int_matrix_22_determinant", "singular_parameter"
-
-    def test(self):
-        for problem, solution in self.samples():
-            (a, k), (c, d) = matrix(self.search(r"\\begin\{bmatrix\}(.*?)\\end\{bmatrix\}", problem)[1])
-            self.assertEqual(k, "k")
-            fits = [v for v in range(-200, 201) if int(a) * int(d) - v * int(c) == 0]
-            self.assertEqual(fits, [int(solution)], problem)
 
 
 class ConicFocalDistance(_Base):
@@ -879,39 +850,6 @@ class SystemThreeTickets(_Base):
             self.assertEqual(int(solution), fits[0][1], problem)
 
 
-class MatrixMissingEntry(_Base):
-    name, variant = "alg2_matrix_operation", "missing_matrix_entry"
-
-    def test(self):
-        for problem, solution in self.samples():
-            mats = re.findall(r"\\begin\{bmatrix\}(.*?)\\end\{bmatrix\}", problem)
-            A, B = ([[int(v) for v in row] for row in matrix(m)] for m in mats)
-            i, j = map(int, self.search(r"row (\d), column (\d)", problem).groups())
-            self.assertEqual(A[i - 1][j - 1] + int(solution), B[i - 1][j - 1], problem)
-
-
-class DeterminantScaled(_Base):
-    name, variant = "int_matrix_22_determinant", "scaled_matrix"
-
-    def test(self):
-        for problem, solution in self.samples():
-            d, k = map(int, self.search(r"\\det A = " + INT + r"\$\. What is \$\\det\((\d+)A\)", problem).groups())
-            A = [[d, 0], [0, 1]]
-            kA = [[k * v for v in row] for row in A]
-            self.assertEqual(int(solution), kA[0][0] * kA[1][1] - kA[0][1] * kA[1][0], problem)
-
-
-class DeterminantArea(_Base):
-    name, variant = "int_matrix_22_determinant", "parallelogram_area"
-
-    def test(self):
-        for problem, solution in self.samples():
-            (a, b), (c, d) = [tuple(map(int, p)) for p in re.findall(r"\((-?\d+), (-?\d+)\)", problem)]
-            pts = [(0, 0), (a, b), (a + c, b + d), (c, d)]
-            shoelace = abs(sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]))) // 2
-            self.assertEqual(int(solution), shoelace, problem)
-
-
 class PolynomialByGrouping(_Base):
     name, variant = "alg2_solve_polynomial_factoring", "by_grouping"
 
@@ -1068,3 +1006,32 @@ class SetsMissingRegion(_Base):
             A = set(range(a))
             B = set(range(a - both, a - both + b))
             self.assertEqual(len(A | B), u, problem)
+
+
+# ------------------------------ word answers are dropdowns ------------------------------
+
+class WordAnswerDropdownTests(SimpleTestCase):
+    """Word answers are served as a fixed dropdown, and the solution is one of its options."""
+
+    CASES = [
+        ("alg2_rational_root_list", "is_candidate", ("yes", "no")),
+        ("alg2_remainder_theorem", "is_factor", ("yes", "no")),
+    ]
+
+    def test_cards_are_dropdowns(self):
+        import random
+        import re
+        from types import SimpleNamespace
+
+        from myapp.views.problems import _make_problem_for_topic
+
+        for name, variant, options in self.CASES:
+            random.seed(0)
+            seen = set()
+            for _ in range(200):
+                card = _make_problem_for_topic(SimpleNamespace(id=1, generator_name=name), variant=variant)
+                self.assertEqual(card["choices"], list(options), card["problem"])
+                self.assertIn(card["solution"], options, card["problem"])
+                self.assertIsNone(re.search(r"\b(Answer|Type) ", card["problem"]), card["problem"])
+                seen.add(card["solution"])
+            self.assertEqual(seen, set(options), f"{name}[{variant}]")

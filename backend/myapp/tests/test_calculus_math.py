@@ -202,6 +202,9 @@ class ChainRuleTests(TestCase):
             expected = n * a * (poly_eval(inner, c) ** (n - 1))
             self.assertEqual(int(parse_frac(solution)), expected,
                              f"{problem!r} -> {solution!r}")
+            # A short review answer, never a trivial 0.
+            self.assertLessEqual(abs(expected), 100, problem)
+            self.assertNotEqual(poly_eval(inner, c), 0, problem)
 
 
 class ExpLogTrigTests(TestCase):

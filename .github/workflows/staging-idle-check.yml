@@ -1,0 +1,56 @@
+name: Staging idle check
+
+# The real-world version of test_db_resilience: let staging sit idle long
+# enough for Neon to suspend and drop its connections (~5 min), then make
+# requests that need the database and require every one to succeed. On
+# 2026-12-03 the first request after a quiet spell failed with a 500.
+#
+# This checks the code that's *deployed* on staging, not the pushed commit, so
+# it runs on pushes to the staging branch (the frontend's staging deploy), on a
+# schedule, and by hand. The CI tests cover each commit.
+on:
+  push:
+    branches: [staging]
+  schedule:
+    - cron: "17 */6 * * *"  # every 6 hours
+  workflow_dispatch:
+
+concurrency:
+  group: staging-idle-check
+  cancel-in-progress: true
+
+env:
+  API: https://solveki-backend-staging-889079853058.us-central1.run.app
+  # Longer than Neon's suspend timeout, shorter than Cloud Run's instance idle
+  # timeout, so the same instance (and its now-dead connections) serves the
+  # next requests, which is the case that failed.
+  IDLE_SECONDS: 420
+
+jobs:
+  idle-then-request:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Requests after an idle spell must all succeed
+        run: |
+          # The bogus session cookie makes /auth/me/ look the session up in the
+          # database (sessions are DB-backed), so this exercises a real query
+          # without needing an account. Several requests, because the server
+          # has several threads, each with its own connection.
+          probe() {
+            local failed=0
+            for i in 1 2 3 4 5 6 7 8 9 10; do
+              code=$(curl -s -o body.txt -w '%{http_code}' \
+                -H "Cookie: sessionid=idle-probe-$i" "$API/auth/me/")
+              echo "$1 request $i -> $code $(head -c 80 body.txt)"
+              [ "$code" = 200 ] || failed=1
+            done
+            return $failed
+          }
+          probe warm-up
+          echo "Idling ${IDLE_SECONDS}s so Neon suspends..."
+          sleep "$IDLE_SECONDS"
+          if ! probe after-idle; then
+            echo "::error::A request after the idle spell failed. Check the staging logs for 'SSL connection has been closed unexpectedly'."
+            exit 1
+          fi

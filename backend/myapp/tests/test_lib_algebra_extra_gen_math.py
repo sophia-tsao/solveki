@@ -225,14 +225,6 @@ class MultiplyComplexNumbersTests(_Parse):
             self.assertEqual(_to_complex(solution), _to_complex(z1) * _to_complex(z2), problem)
 
 
-class IntMatrix22DeterminantTests(_Parse):
-    def test_determinant(self):
-        for problem, solution in _override_samples("int_matrix_22_determinant"):
-            a, b, c, d = map(int, self.match(
-                r"\\begin\{bmatrix\} (-?\d+) & (-?\d+) \\\\ (-?\d+) & (-?\d+) \\end", problem))
-            self.assertEqual(solution, str(a * d - b * c), problem)
-
-
 class VectorDotTests(_Parse):
     def test_dot_product(self):
         for problem, solution in _override_samples("vector_dot"):

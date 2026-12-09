@@ -7,6 +7,7 @@ import MathProblemDisplay from './MathProblemDisplay.jsx'
 import MathProblemResponse from './MathProblemResponse.jsx'
 import SolutionSteps from './SolutionSteps.jsx';
 import { apiFetch, localDay } from './auth.js';
+import { useCardFocus } from './cardFocus.js';
 import { createLogger } from './logger.js';
 
 const log = createLogger('deck');
@@ -133,6 +134,34 @@ function ReportIssueForm({ onSubmit, onCancel }) {
   );
 }
 
+// The units a card whose problem can be in either can switch between. Values
+// match the backend's (generators/_angles.py).
+const ANGLE_UNITS = [
+  { value: 'degrees', label: 'Degrees' },
+  { value: 'radians', label: 'Radians' },
+];
+
+// The card's angle-unit dropdown, shown only on problems that can be in
+// degrees or radians. Picking a unit asks the backend for the same kind of
+// problem in that unit (`onChange`), and later cards follow the choice.
+function AngleUnitSelect({ unit, onChange, disabled }) {
+  return (
+    <label className="math-problem-angle-unit">
+      Angle unit
+      <select
+        className="math-problem-angle-select"
+        value={unit}
+        onChange={(e) => onChange(e.target.value)}
+        disabled={disabled}
+      >
+        {ANGLE_UNITS.map((u) => (
+          <option key={u.value} value={u.value}>{u.label}</option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 const CONFETTI_COLORS = ['#2563eb', '#16a34a', '#f59e0b', '#ec4899', '#8b5cf6'];
 
 function Confetti() {
@@ -179,6 +208,10 @@ function MathProblem({ assignmentId = null, onExit }) {
   const [problem, setProblem] = useState(null);
   const [topicName, setTopicName] = useState(null);
   const [learnMoreUrl, setLearnMoreUrl] = useState(null);
+  // 'degrees' | 'radians' for a problem that can be in either, else null.
+  const [angleUnit, setAngleUnit] = useState(null);
+  // Dropdown options when the answer is a word from a fixed set (else null).
+  const [choices, setChoices] = useState(null);
   const [currentNumber, setCurrentNumber] = useState(null);
   const [total, setTotal] = useState(null);
   const [status, setStatus] = useState('loading'); // loading | active | no_topics | completed
@@ -202,6 +235,8 @@ function MathProblem({ assignmentId = null, onExit }) {
   // Reported with the advance so teachers can see time spent reviewing.
   const shownAtRef = useRef(Date.now());
   const answerSecondsRef = useRef(0);
+  // Page-focus measurements over the same span, sent with the advance too.
+  const cardFocus = useCardFocus();
   // The student's last (wrong) answer, sent with a report so admins can see it.
   const lastAnswerRef = useRef('');
   const MAX_ATTEMPTS = 2;
@@ -240,6 +275,8 @@ function MathProblem({ assignmentId = null, onExit }) {
     setProblem(result.problem);
     setTopicName(result.topic_name ?? null);
     setLearnMoreUrl(result.learn_more_url ?? null);
+    setAngleUnit(result.angle_unit ?? null);
+    setChoices(result.choices ?? null);
     setCurrentNumber(result.current_number);
     setTotal(result.total);
     // The backend counts attempts, so a reload resumes the one in progress.
@@ -260,11 +297,13 @@ function MathProblem({ assignmentId = null, onExit }) {
     }
     setStatus('active');
     shownAtRef.current = Date.now();
-  }, [celebrate]);
+    cardFocus.reset();
+  }, [celebrate, cardFocus]);
 
   // Freeze the time spent on the current card at the moment it's answered.
   const stopCardTimer = () => {
     answerSecondsRef.current = Math.round((Date.now() - shownAtRef.current) / 1000);
+    cardFocus.freeze();
     return answerSecondsRef.current;
   };
 
@@ -329,7 +368,8 @@ function MathProblem({ assignmentId = null, onExit }) {
   // card it's showing, so a stray leftover timer — e.g. the correct-answer
   // timer from finishing yesterday's last card, firing after the deck has
   // rolled over to today's card 1 — can't step the fresh deck past card 1.
-  // `seconds` is how long the student spent answering the card being left.
+  // `seconds` is how long the student spent answering the card being left, and
+  // `focus` the page-focus measurements over that time (see cardFocus.js).
   // `report`, when set, files a problem report against that card.
   const advanceDeck = useMutation({
     mutationFn: async ({ outcome, fromNumber, seconds, report }) => {
@@ -337,6 +377,7 @@ function MathProblem({ assignmentId = null, onExit }) {
       if (typeof outcome === 'string') body.outcome = outcome;
       if (typeof fromNumber === 'number') body.from_number = fromNumber;
       if (typeof seconds === 'number') body.seconds = seconds;
+      if (typeof outcome === 'string') body.focus = cardFocus.snapshot();
       if (report) body.report = report;
       const response = await apiFetch(`/deck/advance/?today=${localDay()}${scopeParam}`, {
         method: 'POST',
@@ -365,6 +406,33 @@ function MathProblem({ assignmentId = null, onExit }) {
     onSuccess: (data) => applyDeck(data),
     onError: (err) => {
       log.error('Failed to finish assignment now:', err.message);
+      setError(err.message);
+    },
+  });
+
+  // Switch the current card to `unit`: the backend makes the same kind of
+  // problem again in that unit, saves the choice for later cards, and returns
+  // the deck. A 409 (another tab moved on, or the card was revealed) reloads.
+  const switchAngleUnit = useMutation({
+    mutationFn: async ({ unit, fromNumber }) => {
+      const response = await apiFetch(`/deck/angle-unit/?today=${localDay()}${scopeParam}`, {
+        method: 'POST',
+        body: JSON.stringify({ unit, from_number: fromNumber }),
+      });
+      if (response.status === 409) return null;
+      if (!response.ok) throw new Error(`HTTP error! Status: ${response.status}`);
+      return response.json();
+    },
+    onSuccess: (data) => {
+      if (data) {
+        applyDeck(data);
+      } else {
+        log.warn('Angle unit switch was for a stale card; reloading the deck');
+        deckQuery.refetch();
+      }
+    },
+    onError: (err) => {
+      log.error('Failed to switch angle unit:', err.message);
       setError(err.message);
     },
   });
@@ -598,9 +666,16 @@ function MathProblem({ assignmentId = null, onExit }) {
           </div>
           {assignmentLabel}
           {topicName && <span className="math-problem-topic">{topicName}</span>}
+          {angleUnit && (
+            <AngleUnitSelect
+              unit={angleUnit}
+              onChange={(unit) => switchAngleUnit.mutate({ unit, fromNumber: currentNumber })}
+              disabled={switchAngleUnit.isPending}
+            />
+          )}
           <MathProblemDisplay problem={renderMixedLatex(problem)} />
           <span className="math-problem-attempt">Attempt {attempt} of {MAX_ATTEMPTS}</span>
-          <MathProblemResponse resetKey={`${currentNumber}:${problem}`} onSubmit={handleSubmit} />
+          <MathProblemResponse resetKey={`${currentNumber}:${problem}`} onSubmit={handleSubmit} choices={choices} />
         </div>
         <div
           className={`math-problem-card math-problem-face math-problem-face-back ${

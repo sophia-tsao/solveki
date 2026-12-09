@@ -9,8 +9,9 @@ generator.
 """
 import random
 from fractions import Fraction
-from math import atan2, cos, gcd, isqrt, pi, sin, sqrt, tan
+from math import atan2, ceil, cos, floor, gcd, isqrt, pi, sin, sqrt, tan
 
+from ._angles import DEGREES, RADIANS, angle_unit
 from ._registry import register
 from ._variants import with_variants
 from ._format import num as _num, frac as _frac
@@ -78,17 +79,26 @@ def geo_right_triangle_side(min_angle=15, max_angle=75, min_len=5, max_len=30):
         "adjacent side": cos,
         "hypotenuse": lambda t: 1.0,
     }
+    unit = angle_unit(DEGREES)
     given, target = random.sample(list(ratios), 2)
-    theta = random.randint(min_angle, max_angle)
+    if unit == RADIANS:
+        # Two-decimal radians over the same span of acute angles.
+        hundredths = random.randint(ceil(min_angle * pi / 180 * 100), floor(max_angle * pi / 180 * 100))
+        rad = hundredths / 100
+        angle, measure = _num(rad), f"${_num(rad)}$ radians"
+    else:
+        theta = random.randint(min_angle, max_angle)
+        rad = theta * 3.141592653589793 / 180
+        angle = rf"{theta}^\circ"
+        measure = f"${angle}$"
     length = random.randint(min_len, max_len)
 
-    rad = theta * 3.141592653589793 / 180
     r_given = ratios[given](rad)
     r_target = ratios[target](rad)
     answer = length * r_target / r_given
 
     problem = (
-        f"In a right triangle, one acute angle measures ${theta}^\\circ$. "
+        f"In a right triangle, one acute angle measures {measure}. "
         f"The {given} measures ${length}$. "
         f"Find the {target}, rounded to the nearest thousandth."
     )
@@ -113,15 +123,15 @@ def geo_right_triangle_side(min_angle=15, max_angle=75, min_len=5, max_len=30):
         rf"\{func} \theta = \frac{{\text{{{word[top]}}}}}{{\text{{{word[bottom]}}}}}",
     )
     s.substitute(
-        rf"\{func} {theta}^\circ = \frac{{{side_value[top]}}}{{{side_value[bottom]}}}",
+        rf"\{func} {angle} = \frac{{{side_value[top]}}}{{{side_value[bottom]}}}",
         text=f"Let $x$ be the {target}, and substitute the angle and the {given}.",
     )
     if target == top:
         s.step(f"Multiply both sides by ${length}$.",
-               rf"x = {length} \{func} {theta}^\circ \approx {_num(answer)}")
+               rf"x = {length} \{func} {angle} \approx {_num(answer)}")
     else:
-        s.step(rf"Multiply both sides by $x$, then divide by $\{func} {theta}^\circ$.",
-               rf"x = \frac{{{length}}}{{\{func} {theta}^\circ}} \approx {_num(answer)}")
+        s.step(rf"Multiply both sides by $x$, then divide by $\{func} {angle}$.",
+               rf"x = \frac{{{length}}}{{\{func} {angle}}} \approx {_num(answer)}")
     s.answer(solution, lead=_ROUNDED)
     return problem, solution, s.done()
 

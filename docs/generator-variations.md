@@ -720,16 +720,6 @@ Each topic uses only its own rule:
 - [CTX] Three ticket types → int
 - [REV] Solution given, find a coefficient → int
 
-**alg2_matrix_operation**
-- ★[STR] Non-commutativity: "entry (1,1) of AB − BA" → int
-- [MISS] "A + X = B: an entry of X" → int
-- [CTX] Price matrix × quantity → int
-
-**int_matrix_22_determinant**
-- ★[PARAM] "k making A singular" → int
-- [STR] $\det(2A)=4\det A$ → int
-- [GRAPH] Parallelogram area as |det| → int
-
 **alg2_solve_polynomial_factoring**
 - ★[COUNT] Real solutions of a biquadratic ($x^4-5x^2+4$ vs $x^4-3x^2-4$) → int
 - [STR] Factor by grouping: the largest root → int
@@ -1164,10 +1154,6 @@ Topic-specific:
 - **pc_parametrize_ellipse**: ★[REV] Semi-axes from the parametrization → equation coefficient → int
 - **pc_classify_conic**: ★[PARAM] "k making $kx^2+4y^2-8x=5$ a circle" → int; [STR] sign of $B^2-4AC$ → word
 - **pc_vector_valued_function**: ★[REV] "t when the x-component equals 9" → int; average velocity vector component → number
-- **pc_inverse_matrix_entry**: ★[PARAM] "k making A non-invertible" → int; [STR] $\det(A^{-1})$ → a/b; [REV] "An entry of A, given $A^{-1}$" → int
-- **pc_matrix_transform_point**: ★[REV] Pre-image → (x, y); [REV] "a matrix entry from a given mapping" → int
-- **pc_matrix_composition**: ★[STR] "Do AB and BA send (1, 0) to the same point? Enter the x-coordinate of AB(1,0) − BA(1,0)" → int
-- **pc_markov_transition**: ★[STR] Steady-state count → int; [REV] "How many were at A last week?" → int
 
 ### Calculus (`calculus.py`, `lib_algebra_extra_gen.py`, `lib_seqstats_gen.py`)
 

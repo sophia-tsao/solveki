@@ -689,34 +689,6 @@ class SolveSystemThreeTests(TestCase):
                 )
 
 
-class MatrixOperationTests(TestCase):
-    MAT = r"\[\[(-?\d+), (-?\d+)\], \[(-?\d+), (-?\d+)\]\]"
-    PROBLEM = re.compile(
-        r"A=" + MAT + r"\$ and \$B=" + MAT
-    )
-    RC = re.compile(r"row (?P<i>\d), column (?P<j>\d)")
-    SOLUTION = re.compile(r"\$(?P<v>-?\d+)\$")
-
-    def test_entry_matches(self):
-        random.seed(0)
-        gen = classic(LOCAL_GENERATORS["alg2_matrix_operation"])
-        for _ in range(SAMPLES):
-            problem, solution = gen()[:2]
-            m = self.PROBLEM.search(problem)
-            self.assertIsNotNone(m, f"could not parse: {problem!r}")
-            nums = [int(g) for g in m.groups()]
-            A = [[nums[0], nums[1]], [nums[2], nums[3]]]
-            B = [[nums[4], nums[5]], [nums[6], nums[7]]]
-            rc = self.RC.search(problem)
-            i, j = int(rc.group("i")), int(rc.group("j"))
-            if "A+B" in problem:
-                expected = A[i - 1][j - 1] + B[i - 1][j - 1]
-            else:
-                expected = sum(A[i - 1][k] * B[k][j - 1] for k in range(2))
-            stated = int(self.SOLUTION.search(solution).group("v"))
-            self.assertEqual(stated, expected, f"{problem!r} -> {solution!r}")
-
-
 class SolvePolynomialFactoringTests(TestCase):
     PROBLEM = re.compile(r"p\(x\)=(?P<poly>.+?)=0")
 

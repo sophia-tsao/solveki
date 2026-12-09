@@ -1,12 +1,8 @@
 name: Frontend tests
 
 on:
+  # Every push to any branch (push checks also show on the branch's PR).
   push:
-    branches: [main]
-    paths:
-      - "frontend/**"
-      - ".github/workflows/frontend-tests.yml"
-  pull_request:
     paths:
       - "frontend/**"
       - ".github/workflows/frontend-tests.yml"

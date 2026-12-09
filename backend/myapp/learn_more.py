@@ -347,12 +347,7 @@ LEARN_MORE_VIDEOS = {
     "pc_parametrize_ellipse": "eKygWXbAZRI",  # Parameterizing implicitly defined functions
     "pc_classify_conic": "0A7RR0oy2ho",  # Intro to conic sections
     "pc_vector_valued_function": "bb4bSCjlFAw",  # Parametric curves
-    "pc_inverse_matrix_entry": "iUQR0enP7RQ",  # Intro to matrix inverses
-    "pc_matrix_transform_point": "ondmopWLiEg",  # Matrix vector products as linear transformations
-    "pc_matrix_composition": "f_DTiXZpb8M",  # Compositions of linear transformations 1
-    "pc_markov_transition": "NKG6DifB3OA",  # Using matrices to manipulate data: Game show
     # AP Calculus
-    "int_matrix_22_determinant": "ZAkmBOCiNqU",  # Intro to determinant notation and computation
     "power_rule_differentiation": "bRZmfc1YFsQ",  # Exploring the power rule
     "power_rule_integration": "QxbJsg-Vdms",  # Determining the reverse power rule
     "definite_integral": "auOcNZFKfo0",  # Evaluating definite integrals: reverse power rule
@@ -375,7 +370,6 @@ LEARN_MORE_VIDEOS = {
     "calc_area_between_curves": "wQXYtsyfbqg",  # Calculating the area between curves
     "calc_average_value": "0rzL08BHr5c",  # Calculating average value of function over interval
     "calc_riemann_sum": "dEAk0BHBYCM",  # Introducing Riemann approximations
-    "alg2_matrix_operation": "kT4Mp9EdVqs",  # Intro to matrix multiplication
     "calc_implicit_differentiation": "mSVrqKZDRF4",  # Exploring implicit differentiation
     "calc_particle_motion": "b4w0xmuOiQo",  # Working an example: Motion problems with derivatives
     "calc_volume_revolution": "btGaOTXxXs8",  # Using the disc method around x-axis
@@ -388,6 +382,47 @@ LEARN_MORE_VIDEOS = {
     "calc_separable_ode": "DL-ozRGDlkY",  # Introducing separable equations
     "calc_concavity_interval": "72L_N7AtCRE",  # Analyzing concavity (algebraic)
     "calc_taylor_coefficient": "RRYh4cqv6ZQ",  # Worked example: coefficient in Maclaurin polynomial
+    "calc_limit_from_table": "zX49LocrXbg",  # Estimating limits from tables
+    "calc_piecewise_limit": "2xdh0yKopB8",  # Determining limits of piecewise functions
+    "calc_limit_complex_fraction": "ZaLw1cunN3s",  # Exploring strategies to find limits
+    "calc_squeeze_theorem": "WvxKwRcHGHg",  # Introducing the squeeze theorem
+    "calc_classify_discontinuity": "NVGBq_V-F6U",  # Exploring types of discontinuities
+    "calc_continuity": "3KMqU5j7irw",  # Exploring continuity at a point
+    "calc_remove_discontinuity": "oUgDaEwMbiU",  # Removing discontinuities (factoring)
+    "calc_infinite_limit": "6BwDYdfw9NQ",  # Exploring infinite limits and asymptotes
+    "calc_limit_at_infinity": "gv9ogppphso",  # Determining limits at infinity of quotients (Part 1)
+    "calc_ivt": "B0A2lDzn3yw",  # Applying the intermediate value theorem: table
+    "calc_average_rate_of_change": "0z_MDIWMBwU",  # Connecting secant lines and average rate of change
+    "calc_estimate_derivative_table": "jvYZNp5myXg",  # Estimating derivatives
+    "calc_differentiability": "xuAiQOzIkWY",  # Exploring differentiability and continuity
+    "calc_power_rule_rational_exponent": "H-v4oraDjuM",  # Applying the power rule (with rewriting the expression)
+    "calc_normal_line": "j9FDoYNxZlw",  # Finding equations of tangents to polynomials
+    "calc_piecewise_differentiable": "_DkttKctXFY",  # Examining differentiability at a point: algebraic (function is differentiable)
+    "calc_inverse_function_derivative": "UBctoCirje0",  # Exploring the derivatives of inverse functions: from equations
+    "calc_inverse_trig_derivative": "yIQUhXa-n-M",  # Determining the derivative of inverse sine
+    "calc_derivative_in_context": "IElkjzC9YhQ",  # Interpreting the meaning of the derivative in context
+    "calc_linear_approximation": "wdQRY3Er7PE",  # Working an example: Approximation with local linearity
+    "calc_increasing_decreasing": "Fk4pn8ZOy1w",  # Finding decreasing interval given the function
+    "calc_first_derivative_test": "lFQ4kMcODzU",  # Finding relative extrema (first derivative test)
+    "calc_second_derivative_test": "-cW5hCsc9Yc",  # Applying the second derivative test
+    "calc_absolute_extrema": "JXVGPEOQCb8",  # Finding absolute extrema on a closed interval
+    "calc_optimization": "MC0tq6fNRwU",  # Applying optimization: box volume (Part 1)
+    "calc_implicit_curve_behavior": "ZhOojHeslhs",  # Determining horizontal tangent to implicit curve
+    "calc_ftc_derivative": "WapSrovs7yM",  # Finding derivative with fundamental theorem of calculus
+    "calc_partial_fractions": "Mt92Ozs7aJg",  # Integration with partial fractions
+    "calc_improper_integral": "qv7DM5Ph0vU",  # Introduction to improper integrals
+    "calc_slope_field": "8Amgakx5aII",  # Introducing slope fields
+    "calc_euler_method": "q87L9R9v274",  # Euler's method
+    "calc_logistic_growth": "kDZlMFkKhWA",  # Worked example: Logistic model word problem
+    "calc_washer_volume": "Thvc2s9aUP4",  # Generalizing the washer method
+    "calc_arc_length": "OhISsmqv4_8",  # Worked example: arc length
+    "calc_parametric_derivative": "AXasQLqazWU",  # Parametric equations differentiation
+    "calc_vector_motion": "EZbgMfuh9C8",  # Planar motion (with integrals)
+    "calc_polar_calculus": "qVn_Lfec-Ac",  # Area bounded by polar curves
+    "calc_geometric_series": "Sify7Bp7BmI",  # Worked example: convergent geometric series
+    "calc_series_convergence": "av947KCWf2U",  # Ratio test
+    "calc_radius_of_convergence": "oXUJXsoCtDs",  # Worked example: interval of convergence
+    "calc_series_error_bound": "gs9O255gdEY",  # Alternating series remainder
 }
 
 

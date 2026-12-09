@@ -300,6 +300,21 @@ describe('StudentDetail', () => {
     expect(screen.getByText('No practice in the last 7 days')).toBeInTheDocument();
   });
 
+  it('shows the server-written check-in notes', async () => {
+    apiFetch.mockResolvedValueOnce(json({
+      student: { id: 3, name: 'Ada' },
+      topics: [], upcoming: [], assignments: [],
+      activity: { days, days_practiced: 3, streak: 3, week: { cards_answered: 6, seconds: 300, accuracy: 80 } },
+      struggled: [],
+      check_ins: [{ date: '2026-10-24', headline: 'Worth a check-in', note: '4 of 6 answers were correct …' }],
+    }));
+    renderWithClient(<StudentDetail studentId={3} />);
+
+    const alerts = await screen.findByRole('status', { name: 'Needs attention' });
+    expect(within(alerts).getByText('Worth a check-in')).toBeInTheDocument();
+    expect(within(alerts).getByText('4 of 6 answers were correct …')).toBeInTheDocument();
+  });
+
   it('shows the most recent assignments first, the rest behind "View more"', async () => {
     const assignment = (id, day, extra = {}) => ({
       assignment_id: id, title: `Set ${id}`, class_name: 'Period 1',
@@ -472,6 +487,26 @@ describe('TeacherOverview', () => {
 
     fireEvent.click(within(box).getByRole('button', { name: 'See who' }));
     expect(p.onOpenAssignment).toHaveBeenCalledWith(9, { status: 'not_started', class: 5 });
+  });
+
+  it('shows a check-in with the server-written wording and opens the student', async () => {
+    route({
+      summary: {
+        ...SUMMARY,
+        needs_attention: [{
+          type: 'check_in', severity: 'info', student_id: 6, name: 'Ben Ortiz', class_id: 5,
+          headline: 'Worth a check-in: Ben Ortiz', note: '3 of 5 answers were correct …',
+        }],
+      },
+    });
+    const p = props();
+    renderWithClient(<TeacherOverview {...p} />);
+
+    const box = (await screen.findByRole('heading', { name: 'Needs attention' })).closest('section');
+    expect(await within(box).findByText('Worth a check-in: Ben Ortiz')).toBeInTheDocument();
+    expect(within(box).getByText('3 of 5 answers were correct …')).toBeInTheDocument();
+    fireEvent.click(within(box).getByRole('button', { name: 'View student' }));
+    expect(p.onOpenStudent).toHaveBeenCalledWith(6, 5);
   });
 
   it('lists every struggling student when hovering the +N pill', async () => {

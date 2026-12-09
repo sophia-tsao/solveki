@@ -46,7 +46,7 @@ class _Base(SimpleTestCase):
         random.seed(0)
         gen = LOCAL_GENERATORS[self.name]
         for _ in range(SAMPLES):
-            problem, solution, _steps = gen(variant=self.variant)
+            problem, solution, _steps = gen(variant=self.variant)[:3]
             yield problem, solution.replace("$", "").strip()
 
     def search(self, pattern, problem):
@@ -1155,3 +1155,32 @@ class ProbabilitySampleSpace(_Base):
         for problem, solution in self.samples():
             m = self.search(r"First (.+?), then (.+?)\. How many", problem)
             self.assertEqual(int(solution), self.SIZES[m[1]] * self.SIZES[m[2]], problem)
+
+
+# ------------------------------ word answers are dropdowns ------------------------------
+
+class WordAnswerDropdownTests(SimpleTestCase):
+    """Word answers are served as a fixed dropdown, and the solution is one of its options."""
+
+    CASES = [
+        ("pre_compare_functions", "initial_value", ("A", "B")),
+        ("pre_system_solution_count", "from_descriptions", ("one", "none", "infinite")),
+    ]
+
+    def test_cards_are_dropdowns(self):
+        import random
+        import re
+        from types import SimpleNamespace
+
+        from myapp.views.problems import _make_problem_for_topic
+
+        for name, variant, options in self.CASES:
+            random.seed(0)
+            seen = set()
+            for _ in range(200):
+                card = _make_problem_for_topic(SimpleNamespace(id=1, generator_name=name), variant=variant)
+                self.assertEqual(card["choices"], list(options), card["problem"])
+                self.assertIn(card["solution"], options, card["problem"])
+                self.assertIsNone(re.search(r"\b(Answer|Type) ", card["problem"]), card["problem"])
+                seen.add(card["solution"])
+            self.assertEqual(seen, set(options), f"{name}[{variant}]")

@@ -12,6 +12,7 @@ from django.test import SimpleTestCase
 
 from myapp.generators import LOCAL_GENERATORS
 from myapp.generators import geometry_variants  # noqa: F401 - attaches the variants
+from myapp.generators._angles import angle_units
 from myapp.tests.test_prealgebra_variants_math import INT, frac
 
 SAMPLES = 2000
@@ -27,12 +28,18 @@ def pt(text):
 
 class _Base(SimpleTestCase):
     name = variant = None
+    # The angle unit to ask for ("degrees"/"radians"), or None for the
+    # generator's own (see generators/_angles.py).
+    unit = None
 
     def samples(self):
         random.seed(0)
         gen = LOCAL_GENERATORS[self.name]
         for _ in range(SAMPLES):
-            problem, solution, _steps = gen(variant=self.variant)
+            with angle_units(self.unit) as record:
+                problem, solution, _steps = gen(variant=self.variant)[:3]
+            if self.unit:
+                self.assertEqual(record["used"], self.unit, problem)
             yield problem, solution.replace("$", "").strip()
 
     def search(self, pattern, problem):
@@ -1323,3 +1330,127 @@ class TriangleHeightFromArea(_Base):
         for problem, solution in self.samples():
             area, b = self.search(r"area of \$([\d.]+)\$ square meters and a base of \$(\d+)\$", problem).groups()
             self.assertEqual(Fraction(int(b) * int(strip_unit(solution)), 2), Fraction(area), problem)
+
+
+# --- The same questions in the other angle unit (see generators/_angles.py) ---
+
+class RightTriangleAngleFromSidesRadians(_Base):
+    name, variant, unit = "geo_right_triangle_side", "angle_from_sides", "radians"
+
+    def test(self):
+        for problem, solution in self.samples():
+            self.assertIn("in radians", problem)
+            m = re.search(r"opposite angle \$A\$ is \$(\d+)\$ and the side adjacent to it is \$(\d+)\$", problem)
+            if m:
+                angle = math.atan(int(m[1]) / int(m[2]))
+            else:
+                m = self.search(r"the side (opposite|adjacent to) angle \$A\$ is \$(\d+)\$ and the hypotenuse is "
+                                r"\$(\d+)\$", problem)
+                r = int(m[2]) / int(m[3])
+                angle = math.asin(r) if m[1] == "opposite" else math.acos(r)
+            self.close(solution, angle, problem)
+
+
+class SectorAngleFromAreaRadians(_Base):
+    name, variant, unit = "sector_area", "angle_from_area", "radians"
+
+    def test(self):
+        for problem, solution in self.samples():
+            r, k = map(int, self.search(r"radius \$(\d+)\$ has an area of \$(\d+)\\pi\$", problem).groups())
+            # A = (1/2) r^2 theta.
+            self.close(solution, 2 * k * math.pi / (r * r), problem)
+
+
+class ArcAngleFromArcRadians(_Base):
+    name, variant, unit = "arc_length", "angle_from_arc", "radians"
+
+    def test(self):
+        for problem, solution in self.samples():
+            r, k = map(int, self.search(r"radius \$(\d+)\$ has length \$(\d+)\\pi\$", problem).groups())
+            self.close(solution, k * math.pi / r, problem)
+
+
+class SectorRadiansInDegrees(_Base):
+    """Asked for degrees, the radians variant serves the classic degree question."""
+    name, variant, unit = "sector_area", "radians", "degrees"
+
+    def test(self):
+        for problem, solution in self.samples():
+            r, t = map(int, self.search(r"radius \$(\d+)\$ and central angle \$(\d+)\$ degrees", problem).groups())
+            self.close(solution, t / 360 * math.pi * r * r, problem)
+
+
+class ArcRadiansInDegrees(_Base):
+    name, variant, unit = "arc_length", "radians", "degrees"
+
+    def test(self):
+        for problem, solution in self.samples():
+            r, t = map(int, self.search(r"radius \$(\d+)\$ and central angle \$(\d+)\^\\circ\$", problem).groups())
+            self.close(solution, t / 360 * 2 * math.pi * r, problem)
+
+
+class VectorsDotFromAngleRadians(_Base):
+    name, variant, unit = "angle_btw_vectors", "dot_from_angle", "radians"
+    ANGLES = {"0": 0, r"\frac{\pi}{6}": 30, r"\frac{\pi}{4}": 45, r"\frac{\pi}{3}": 60, r"\frac{\pi}{2}": 90,
+              r"\frac{2\pi}{3}": 120, r"\frac{3\pi}{4}": 135, r"\frac{5\pi}{6}": 150, r"\pi": 180}
+
+    def test(self):
+        for problem, solution in self.samples():
+            m = self.search(r"lengths \$(\d+)\$ and \$(\d+)\$, and the angle between them is \$(.+?)\$\.", problem)
+            self.assertIn(m[3], self.ANGLES, problem)
+            self.close(solution, int(m[1]) * int(m[2]) * math.cos(math.radians(self.ANGLES[m[3]])), problem)
+
+
+class ComplexArgumentRadians(_Base):
+    name, variant, unit = "complex_to_polar", "argument_degrees", "radians"
+
+    def test(self):
+        for problem, solution in self.samples():
+            m = self.search(r"argument of \$" + INT + r" ([+-]) (\d+)i\$, in radians", problem)
+            a = int(m[1])
+            b = int(m[3]) * (1 if m[2] == "+" else -1)
+            self.close(solution, math.atan2(b, a), problem)
+
+
+class VectorsAngleRadians(_Base):
+    name, variant, unit = "angle_btw_vectors", "degrees", "radians"
+
+    def test(self):
+        for problem, solution in self.samples():
+            self.assertIn("in radians", problem)
+            (a, b), (c, d) = [tuple(map(int, p)) for p in re.findall(r"\((-?\d+), (-?\d+)\)", problem)]
+            angle = abs(math.atan2(b, a) - math.atan2(d, c))
+            angle = 2 * math.pi - angle if angle > math.pi else angle
+            self.close(solution, angle, problem)
+
+
+# ------------------------------ word answers are dropdowns ------------------------------
+
+class WordAnswerDropdownTests(SimpleTestCase):
+    """Word answers are served as a fixed dropdown, and the solution is one of its options."""
+
+    CASES = [
+        ("geo_circle_equation_from_center_radius", "inside_or_outside", ("inside", "on", "outside")),
+        ("geo_conditional_probability_table", "independent", ("yes", "no")),
+        ("geo_solve_right_triangle_pythag", "is_right", ("yes", "no")),
+        ("angle_regular_polygon", "tiles_the_plane", ("yes", "no")),
+        ("fraction_to_decimal", "terminates", ("yes", "no")),
+    ]
+
+    def test_cards_are_dropdowns(self):
+        import random
+        import re
+        from types import SimpleNamespace
+
+        from myapp.views.problems import _make_problem_for_topic
+
+        for name, variant, options in self.CASES:
+            random.seed(0)
+            seen = set()
+            for _ in range(200):
+                card = _make_problem_for_topic(SimpleNamespace(id=1, generator_name=name), variant=variant)
+                self.assertEqual(card["choices"], list(options), card["problem"])
+                self.assertIn(card["solution"], options, card["problem"])
+                self.assertIsNone(re.search(r"\b(Answer|Type) ", card["problem"]), card["problem"])
+                seen.add(card["solution"])
+            self.assertEqual(seen, set(options), f"{name}[{variant}]")

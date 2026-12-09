@@ -12,6 +12,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from math import gcd, lcm
 
 from ._registry import register
+from . import _accept as accept
 from ._format import frac
 from ._steps import Steps, paren, tex_frac
 from ._variants import with_variants
@@ -841,17 +842,18 @@ def arith_even_or_odd(max_n=100):
 
     | Ex. Problem | Ex. Solution |
     | --- | --- |
-    | Is $13$ even or odd? Answer 'even' or 'odd'. | odd |
+    | Is $13$ even or odd? | odd |
     """
     n = random.randint(1, max_n)
-    answer = "even" if n % 2 == 0 else "odd"
-    problem = f"Is ${n}$ even or odd? Answer 'even' or 'odd'."
+    forms = accept.choice("even" if n % 2 == 0 else "odd", ["even", "odd"])
+    answer = forms[0]
+    problem = f"Is ${n}$ even or odd?"
 
     s = Steps()
     s.step("Even numbers end in 0, 2, 4, 6, or 8. Odd numbers end in 1, 3, 5, 7, or 9.")
     s.step(f"Look at the last digit of ${n}$: it is ${n % 10}$, so ${n}$ is {answer}.")
     s.answer(answer)
-    return problem, answer, s.done()
+    return problem, answer, s.done(), forms[1:]
 
 
 @register

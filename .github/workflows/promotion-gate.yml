@@ -1,0 +1,24 @@
+name: Promotion gate
+
+# main only accepts changes that have been through staging first.
+# Branch protection on main requires this check, so a PR into main
+# from any branch other than staging cannot be merged.
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  from-staging:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the PR to come from staging
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          if [ "$HEAD_REF" != "staging" ] || [ "$HEAD_REPO" != "$BASE_REPO" ]; then
+            echo "::error::PRs into main must come from the staging branch (got $HEAD_REPO:$HEAD_REF). Merge into staging, verify pre-production, then open staging -> main."
+            exit 1
+          fi
+          echo "Source is staging - OK"

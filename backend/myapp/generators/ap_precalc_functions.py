@@ -16,6 +16,7 @@ from fractions import Fraction
 
 from ._registry import register
 from ._variants import with_variants
+from . import _accept as accept
 from ._format import num as _num, frac_from as _frac_from
 from ._steps import Steps, paren, tex_frac
 
@@ -397,9 +398,9 @@ def pc_even_odd_function(max_coeff=6):
         sub = rf"\frac{{{_sub_neg_x(top)}}}{{{_sub_neg_x(bot)}}}"
         flipped = rf"\frac{{{_poly(_flip(top))}}}{{{den}}}"
         negated = rf"\frac{{{_poly(_neg(top))}}}{{{den}}}"
-    problem = (f"Is the function $f(x) = {expr}$ even, odd, or neither? "
-               f"Answer even, odd, or neither.")
-    solution = kind
+    problem = f"Is the function $f(x) = {expr}$ even, odd, or neither?"
+    forms = accept.choice(kind, ["even", "odd", "neither"])
+    solution = forms[0]
 
     s = Steps()
     s.step("A function is even if $f(-x) = f(x)$ for every $x$, and odd if "
@@ -415,7 +416,7 @@ def pc_even_odd_function(max_coeff=6):
         s.step(f"This is neither $f(x)$ nor $-f(x) = {negated}$, so $f$ is neither "
                f"even nor odd.")
     s.answer(solution)
-    return problem, solution, s.done()
+    return problem, solution, s.done(), forms[1:]
 
 
 # --------------------------- AP 1.12-1.14: modeling ---------------------------
@@ -509,8 +510,9 @@ def pc_identify_model():
     xs = list(range(5))
     problem = (f"The table shows data that fit one model exactly. "
                f"${_table(xs, ys, y_label='y')}$ Is the model linear, quadratic, or "
-               f"exponential? Answer linear, quadratic, or exponential.")
-    solution = kind
+               f"exponential?")
+    forms = accept.choice(kind, ["linear", "quadratic", "exponential"])
+    solution = forms[0]
     firsts = _diffs(ys)
     seconds = _diffs(firsts)
 
@@ -532,7 +534,7 @@ def pc_identify_model():
                    f"${_tex(ratios[0])}$, a constant factor, so the model is exponential.",
                    rf"\frac{{y_{{n+1}}}}{{y_n}}:\ {_row(ratios)}")
     s.answer(solution)
-    return problem, solution, s.done()
+    return problem, solution, s.done(), forms[1:]
 
 
 # (description, function letter, input letter, sign of a: -1 concave down, 0 any)

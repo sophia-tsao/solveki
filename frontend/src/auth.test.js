@@ -3,6 +3,7 @@ import {
   apiFetch,
   fetchMe,
   loginWithGoogle,
+  LOGIN_RETRY_DELAY,
   logout,
   deleteAccount,
 } from './auth.js';
@@ -61,7 +62,10 @@ describe('fetchMe', () => {
 });
 
 describe('loginWithGoogle', () => {
-  beforeEach(() => vi.stubGlobal('fetch', vi.fn()));
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+    LOGIN_RETRY_DELAY.ms = 0;
+  });
 
   it('POSTs the credential as JSON and returns the parsed body', async () => {
     fetch.mockResolvedValue(mockResponse({ json: { authenticated: true } }));
@@ -83,6 +87,42 @@ describe('loginWithGoogle', () => {
   it('falls back to a status-based message when no error field', async () => {
     fetch.mockResolvedValue(mockResponse({ ok: false, status: 500, json: {} }));
     await expect(loginWithGoogle('x')).rejects.toThrow('500');
+  });
+
+  it('retries once after a 5xx and succeeds', async () => {
+    fetch
+      .mockResolvedValueOnce(mockResponse({ ok: false, status: 500, json: {} }))
+      .mockResolvedValueOnce(mockResponse({ json: { authenticated: true } }));
+    await expect(loginWithGoogle('x')).resolves.toEqual({ authenticated: true });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ credential: 'x' });
+  });
+
+  it('retries once after a network failure and succeeds', async () => {
+    fetch
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(mockResponse({ json: { authenticated: true } }));
+    await expect(loginWithGoogle('x')).resolves.toEqual({ authenticated: true });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives up after one retry', async () => {
+    fetch.mockResolvedValue(mockResponse({ ok: false, status: 502, json: {} }));
+    await expect(loginWithGoogle('x')).rejects.toThrow('502');
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('never retries a 4xx', async () => {
+    fetch.mockResolvedValue(mockResponse({ ok: false, status: 401, json: { error: 'bad token' } }));
+    await expect(loginWithGoogle('x')).rejects.toThrow('bad token');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the status when a 5xx body is not JSON', async () => {
+    fetch.mockResolvedValue({
+      ok: false, status: 503, json: async () => { throw new SyntaxError('not json'); },
+    });
+    await expect(loginWithGoogle('x')).rejects.toThrow('503');
   });
 });
 

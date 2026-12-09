@@ -94,6 +94,11 @@ function Alert({ item, onOpenStudent, onOpenAssignment, onFollowUp, scopeClass }
       label: 'See who',
       run: () => onOpenAssignment(item.assignment_id, { status: 'not_started', class: item.class_id }),
     };
+  } else if (item.type === 'check_in') {
+    // The server writes this note's wording; see `_check_in_note` in teacher.py.
+    title = item.headline;
+    detail = item.note;
+    action = { label: 'View student', run: () => onOpenStudent(item.student_id, item.class_id) };
   } else {
     return null;
   }

@@ -10,6 +10,7 @@ import math
 import random
 from fractions import Fraction
 
+from . import _accept as accept
 from ._format import frac_from, num
 from ._steps import Steps, tex_frac
 from . import arithmetic as ar, lib_arith_gen as la, lib_fractions_gen, lib_solids_gen
@@ -887,17 +888,18 @@ def _even_odd_sum_product():
     """Is a sum or product even or odd, without computing it?"""
     a, b = random.randint(10, 99), random.randint(10, 99)
     if random.random() < 0.5:
-        problem = f"Without adding, is ${a} + {b}$ even or odd? Answer even or odd."
+        problem = f"Without adding, is ${a} + {b}$ even or odd?"
         answer = "even" if (a + b) % 2 == 0 else "odd"
         why = "Even + even and odd + odd are even; even + odd is odd."
     else:
-        problem = f"Without multiplying, is ${a} \\times {b}$ even or odd? Answer even or odd."
+        problem = f"Without multiplying, is ${a} \\times {b}$ even or odd?"
         answer = "even" if (a * b) % 2 == 0 else "odd"
         why = "A product is odd only when both factors are odd."
+    forms = accept.choice(answer, ["even", "odd"])
     s = Steps()
     s.step(why, f"{a} \\text{{ is {'even' if a % 2 == 0 else 'odd'}}}, \\quad {b} \\text{{ is {'even' if b % 2 == 0 else 'odd'}}}")
     s.answer(answer)
-    return problem, answer, s.done()
+    return problem, answer, s.done(), forms[1:]
 
 
 @ar.arith_ordinal_number.variant("from_the_back")

@@ -10,7 +10,7 @@
 // the surrounding text. Global, for split/match; never used with .test/.exec.
 const NUMBER_RE = /(?:\d+(?:\.\d*)?|\.\d+)(?:\/\d+)?/g;
 // A solution that is one number followed by a unit ("216 m^2", "4.5 cm").
-const WITH_UNIT_RE = /^(-?(?:\d+(?:\.\d*)?|\.\d+)(?:\/\d+)?)[a-z]+(?:\^\d)?$/;
+const WITH_UNIT_RE = /^(-?(?:\d+(?:\.\d*)?|\.\d+)(?:\/\d+)?)(?!pi(?:\^\d)?$)[a-z]+(?:\^\d)?$/;
 // What Python's float() accepts that matters here (no hex, no empty string).
 const FLOAT_RE = /^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?\s*$/i;
 

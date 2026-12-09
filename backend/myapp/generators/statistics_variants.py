@@ -11,6 +11,7 @@ import random
 from fractions import Fraction
 from statistics import NormalDist
 
+from . import _accept as accept
 from ._format import frac_from, num
 from ._steps import Steps, tex_frac
 from . import algebra2, lib_finance_gen, lib_fractions_gen, lib_seqstats_gen, statistics_gen
@@ -293,15 +294,16 @@ def _test_statistic_decision():
     problem = (
         f"A test of $H_0: \\mu = {mu0}$ against $H_a: \\mu \\neq {mu0}$ uses a sample of size $n = {n}$ "
         f"with mean ${num(xbar)}$; the population standard deviation is ${sigma}$. At the $0.05$ level "
-        "(reject when $|z| > 1.96$), do you reject $H_0$? Answer yes or no."
+        "(reject when $|z| > 1.96$), do you reject $H_0$?"
     )
-    answer = "yes" if reject else "no"
+    forms = accept.yes_no(reject)
+    answer = forms[0]
     s = Steps()
     s.formula("The test statistic", rf"z = \frac{{\bar x - \mu_0}}{{\sigma/\sqrt{{n}}}} = "
               rf"\frac{{{num(xbar)} - {mu0}}}{{{sigma}/{math.isqrt(n)}}} \approx {num(z)}")
     s.step(f"Compare $|z| \\approx {num(abs(z))}$ with $1.96$.")
     s.answer(answer)
-    return problem, answer, s.done()
+    return problem, answer, s.done(), forms[1:]
 
 
 @statistics_gen.stat_discrete_variance.variant("linear_transform")

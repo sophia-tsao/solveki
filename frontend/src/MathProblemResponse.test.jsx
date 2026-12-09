@@ -74,4 +74,25 @@ describe('MathProblemResponse', () => {
     await user.click(screen.getByRole('button'));
     expect(onSubmit).not.toHaveBeenCalled();
   });
+
+  it('offers a dropdown instead of a text box when the card has choices', async () => {
+    const onSubmit = vi.fn(async () => true);
+    render(<MathProblemResponse resetKey="1" onSubmit={onSubmit} choices={['removable', 'jump', 'infinite']} />);
+    const user = userEvent.setup();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    const select = screen.getByRole('combobox', { name: 'Your answer' });
+    expect(screen.getByRole('button')).toBeDisabled();
+    await user.selectOptions(select, 'jump');
+    await user.click(screen.getByRole('button'));
+    expect(onSubmit).toHaveBeenCalledWith('jump');
+  });
+
+  it('resets the dropdown after a wrong pick', async () => {
+    render(<MathProblemResponse resetKey="1" onSubmit={vi.fn(async () => false)} choices={['yes', 'no']} />);
+    const user = userEvent.setup();
+    const select = screen.getByRole('combobox', { name: 'Your answer' });
+    await user.selectOptions(select, 'no');
+    await user.click(screen.getByRole('button'));
+    expect(select).toHaveValue('');
+  });
 });
