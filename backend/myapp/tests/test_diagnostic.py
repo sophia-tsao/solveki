@@ -5,6 +5,7 @@ Two layers: the pure unit-taxonomy/seeding logic in ``myapp.diagnostic_config``
 and write selections + SM-2 schedule.
 """
 import json
+import random
 from unittest import mock
 
 from django.test import TestCase, SimpleTestCase, Client
@@ -15,9 +16,13 @@ from myapp.models import (
 )
 from myapp.diagnostic_config import (
     COURSE_UNITS,
-    aggregate_learned_band,
+    NUM_CALIBRATION_PROBLEMS,
+    assess_section,
+    band_for_score,
     current_unit_topic_names,
     learned_unit_topic_names,
+    learned_units,
+    plan_calibration,
     seed_state_for_band,
     topic_order_key,
     units_for_course,
@@ -40,26 +45,108 @@ class SeedBandTests(SimpleTestCase):
         _, proficient_interval, _ = seed_state_for_band("proficient")
         self.assertGreaterEqual(proficient_interval, 21)
 
-    def test_aggregate_band_from_outcomes(self):
-        # No problems -> the neutral default.
-        self.assertEqual(aggregate_learned_band([]), "learning")
-        # Acing them bumps the earlier units up to familiar.
-        self.assertEqual(
-            aggregate_learned_band(["correct_first", "correct_first", "correct_first"]),
-            "familiar",
-        )
-        # Mostly missing them drops the earlier units to new.
-        self.assertEqual(
-            aggregate_learned_band(["incorrect", "incorrect", "correct_second"]),
-            "new",
-        )
-        # A middling run stays at the learning default.
-        self.assertEqual(
-            aggregate_learned_band(["correct_first", "correct_second", "incorrect"]),
-            "learning",
-        )
-        # Unknown/garbage outcome strings are ignored, not scored as 0.
-        self.assertEqual(aggregate_learned_band(["bogus"]), "learning")
+    def test_bands_by_section(self):
+        # The current unit is being learned now: never above "learning".
+        self.assertEqual(band_for_score("current_unit", 1.0), "learning")
+        self.assertEqual(band_for_score("current_unit", 0.5), "new")
+        # Earlier reached units of the current course.
+        self.assertEqual(band_for_score("current", 1.0), "familiar")
+        self.assertEqual(band_for_score("current", 0.6), "learning")
+        self.assertEqual(band_for_score("current", 0.0), "new")
+        # The prior-year course spans the whole ladder.
+        self.assertEqual(band_for_score("prior", 1.0), "proficient")
+        self.assertEqual(band_for_score("prior", 0.6), "familiar")
+        self.assertEqual(band_for_score("prior", 0.4), "learning")
+        self.assertEqual(band_for_score("prior", 0.0), "new")
+        # A solid foundation topic isn't selected at all; a weak one is.
+        self.assertIsNone(band_for_score("foundation", 1.0))
+        self.assertEqual(band_for_score("foundation", 0.5), "learning")
+        self.assertEqual(band_for_score("foundation", 0.0), "new")
+
+
+class CalibrationPlanTests(SimpleTestCase):
+    """Which problems the diagnostic asks: pure, no database."""
+
+    def _sections(self, current_unit="alg1-u3"):
+        cur = [u["topics"] for u in learned_units("Algebra I", current_unit)]
+        prior = [u["topics"] for u in COURSE_UNITS["Grade 8"]]
+        foundation = [u["topics"] for u in COURSE_UNITS["Grade 7"]]
+        return [("current", cur), ("prior", prior), ("foundation", foundation)]
+
+    def test_full_run_is_about_45_questions_split_across_sections(self):
+        plan = plan_calibration(self._sections(), NUM_CALIBRATION_PROBLEMS, random.Random(0))
+        # Two profile questions + the problems = ~45.
+        self.assertEqual(2 + len(plan), 45)
+        counts = {k: sum(1 for s, _ in plan if s == k) for k in ("current", "prior", "foundation")}
+        self.assertEqual(counts, {"current": 22, "prior": 15, "foundation": 6})
+        # No topic is asked twice.
+        self.assertEqual(len({t for _, t in plan}), len(plan))
+
+    def test_every_unit_is_probed_before_any_is_probed_twice(self):
+        plan = plan_calibration(self._sections(), NUM_CALIBRATION_PROBLEMS, random.Random(0))
+        asked = {t for _, t in plan}
+        for key, units in self._sections():
+            for unit in units:
+                self.assertTrue(asked & set(unit), f"a {key} unit was never probed")
+
+    def test_ordered_foundation_then_prior_then_current(self):
+        plan = plan_calibration(self._sections(), NUM_CALIBRATION_PROBLEMS, random.Random(0))
+        order = [s for s, _ in plan]
+        self.assertEqual(order, sorted(order, key=["foundation", "prior", "current"].index))
+
+    def test_a_small_section_hands_its_share_to_the_others(self):
+        # No foundation course and a one-unit current course: the budget spills
+        # into the prior course instead of being wasted.
+        cur = [learned_units("Algebra I", "alg1-u1")[0]["topics"]]  # 8 topics
+        prior = [u["topics"] for u in COURSE_UNITS["Grade 8"]]      # 26 topics
+        plan = plan_calibration([("current", cur), ("prior", prior)], 30, random.Random(0))
+        self.assertEqual(len(plan), 30)
+        self.assertEqual(sum(1 for s, _ in plan if s == "current"), 8)
+
+    def test_never_asks_more_than_exist(self):
+        plan = plan_calibration([("current", [["a", "b"], ["c"]])], 43, random.Random(0))
+        self.assertEqual(sorted(t for _, t in plan), ["a", "b", "c"])
+
+
+class AssessSectionTests(SimpleTestCase):
+    """Per-topic / per-unit mastery estimates: pure, no database."""
+
+    def test_tested_topic_scored_on_its_own_answer(self):
+        topics, _ = assess_section("prior", [("u1", [1, 2])], {1: ["correct_second"]})
+        self.assertEqual(topics[1], 0.5)
+
+    def test_untested_topics_inherit_their_unit_not_the_whole_course(self):
+        # Unit u1 bombed, unit u2 aced: the untested topics follow their own unit.
+        units = [("u1", [1, 2, 3]), ("u2", [4, 5, 6])]
+        outcomes = {1: ["incorrect"], 2: ["incorrect"], 4: ["correct_first"], 5: ["correct_first"]}
+        topics, units_out = assess_section("prior", units, outcomes)
+        self.assertEqual(band_for_score("prior", topics[3]), "new")
+        self.assertEqual(band_for_score("prior", topics[6]), "proficient")
+        self.assertEqual(units_out["u1"][1:], (0.0, 2))  # observed mean, problems asked
+        self.assertEqual(units_out["u2"][1:], (1.0, 2))
+
+    def test_untested_section_falls_back_to_its_default(self):
+        topics, units_out = assess_section("prior", [("u1", [1])], {})
+        self.assertEqual(band_for_score("prior", topics[1]), "proficient")
+        self.assertEqual(units_out["u1"][1:], (None, 0))
+        topics, _ = assess_section("current", [("u1", [1])], {})
+        self.assertEqual(band_for_score("current", topics[1]), "learning")
+        topics, _ = assess_section("foundation", [("u1", [1])], {})
+        self.assertIsNone(band_for_score("foundation", topics[1]))
+
+    def test_unfamiliar_counts_as_a_miss_and_garbage_is_ignored(self):
+        topics, _ = assess_section("prior", [("u1", [1, 2])], {1: ["unfamiliar"], 2: ["bogus"]})
+        self.assertEqual(topics[1], 0.0)
+        self.assertEqual(band_for_score("prior", topics[1]), "new")
+        # Topic 2's garbage outcome is ignored: it inherits the unit estimate.
+        self.assertGreater(topics[2], 0.0)
+
+    def test_one_miss_does_not_sink_an_otherwise_strong_unit(self):
+        # Shrinkage: a unit with 1 miss in 4 stays solidly above "new".
+        units = [("u1", [1, 2, 3, 4, 5])]
+        outcomes = {1: ["incorrect"], 2: ["correct_first"], 3: ["correct_first"], 4: ["correct_first"]}
+        topics, _ = assess_section("current", units, outcomes)
+        self.assertIn(band_for_score("current", topics[5]), ("learning", "familiar"))
 
 
 class UnitTaxonomyTests(SimpleTestCase):
@@ -233,23 +320,50 @@ class DiagnosticStartTests(TestCase):
         )
 
     @mock.patch("myapp.views.mathgenerator.gcd", return_value=("$1+1=$", "$2$"))
-    def test_problems_drawn_only_from_learned_units(self, _mock_add):
-        # Current unit g8-u2 -> learned = units 1 and 2 (four topics). The three
-        # problems must all come from those, never the not-yet-reached units.
+    def test_problems_cover_reached_units_and_the_two_prior_courses(self, _mock_add):
+        # Current unit g8-u2 -> reached = units 1 and 2 (four topics); plus all of
+        # Grade 7 (prior) and Grade 6 (foundation). Fewer than the budget exist,
+        # so every one is asked once, never a not-yet-reached Grade 8 unit.
         learned_names = learned_unit_topic_names("Grade 8", "g8-u2")
         learned_ids = set(
             self.courses["Grade 8"].topics
             .filter(topic_name__in=learned_names)
             .values_list("id", flat=True)
         )
+        earlier_ids = set(
+            self.courses["Grade 7"].topics.values_list("id", flat=True)
+        ) | set(self.courses["Grade 6"].topics.values_list("id", flat=True))
         body = {"current_course_id": self.courses["Grade 8"].id, "current_unit_key": "g8-u2"}
         problems = self._start(body).json()["problems"]
 
-        self.assertEqual(len(problems), 3)  # capped at NUM_CALIBRATION_PROBLEMS
+        ids = [p["topic_id"] for p in problems]
+        self.assertEqual(sorted(ids), sorted(learned_ids | earlier_ids))
         for p in problems:
             self.assertTrue(p["problem"])
             self.assertIn("solution", p)
-            self.assertIn(p["topic_id"], learned_ids)
+        # Warm-up order: older courses first, the current course last.
+        self.assertEqual(set(ids[-len(learned_ids):]), learned_ids)
+
+    @mock.patch("myapp.views.mathgenerator.gcd", return_value=("$1+1=$", "$2$"))
+    def test_problem_count_capped_at_the_budget(self, _mock_add):
+        course = make_course(course_name="Algebra I", grade_level=9)
+        for unit in COURSE_UNITS["Algebra I"]:
+            for tname in unit["topics"]:
+                make_topic(course, topic_name=tname, generator_name="gcd")
+        # Fill out Grade 8 (the prior course) so more topics exist than the budget.
+        g8 = self.courses["Grade 8"]
+        for unit in COURSE_UNITS["Grade 8"]:
+            for tname in unit["topics"]:
+                if tname not in _G8_TOPICS:
+                    make_topic(g8, topic_name=tname, generator_name="gcd")
+        body = {"current_course_id": course.id, "current_unit_key": "alg1-u5"}
+        problems = self._start(body).json()["problems"]
+        self.assertEqual(len(problems), NUM_CALIBRATION_PROBLEMS)
+        self.assertEqual(len({p["topic_id"] for p in problems}), len(problems))
+
+    def test_config_reports_the_problem_budget(self):
+        data = self.client.get("/diagnostic/config/").json()
+        self.assertEqual(data["num_calibration_problems"], NUM_CALIBRATION_PROBLEMS)
 
 
 class DiagnosticSubmitTests(TestCase):
@@ -309,9 +423,23 @@ class DiagnosticSubmitTests(TestCase):
         )
         self.assertEqual(self._selected_in(self.courses["Grade 6"]), set())
 
+    def _tid(self, name):
+        return next(
+            t.id for c in self.courses.values() for t in c.topics.all() if t.topic_name == name
+        )
+
+    def _reviews(self):
+        return {
+            r.topic.topic_name: r
+            for r in TopicReview.objects.filter(user=self.user).select_related("topic")
+        }
+
     def test_current_unit_is_new_earlier_units_follow_results(self):
-        # Ace all three calibration problems -> earlier units land in "familiar".
-        results = [{"topic_id": 1, "outcome": "correct_first"}] * 3
+        # Ace the earlier unit's problems -> it lands in "familiar".
+        results = [
+            {"topic_id": self._tid("Square Root"), "outcome": "correct_first"},
+            {"topic_id": self._tid("Cube Root"), "outcome": "correct_first"},
+        ]
         body = {
             "current_course_id": self.courses["Grade 8"].id,
             "current_unit_key": "g8-u2",
@@ -331,7 +459,10 @@ class DiagnosticSubmitTests(TestCase):
         self.assertGreaterEqual(reviews["Solve a Proportion"].interval, 21)
 
     def test_bombed_results_push_earlier_units_to_new(self):
-        results = [{"topic_id": 1, "outcome": "incorrect"}] * 3
+        results = [
+            {"topic_id": self._tid("Square Root"), "outcome": "incorrect"},
+            {"topic_id": self._tid("Cube Root"), "outcome": "unfamiliar"},
+        ]
         body = {
             "current_course_id": self.courses["Grade 8"].id,
             "current_unit_key": "g8-u2",
@@ -340,6 +471,79 @@ class DiagnosticSubmitTests(TestCase):
         self._submit(body)
         review = TopicReview.objects.get(user=self.user, topic__topic_name="Square Root")
         self.assertEqual(review.interval, 0)  # "new" band
+
+    def test_weak_prior_year_unit_is_downgraded_and_reported(self):
+        # Missing the prior course's percent problem no longer hides behind a
+        # blanket "proficient": that topic drops to "new" and its unit is a
+        # focus area, while the aced proportion unit stays proficient.
+        results = [
+            {"topic_id": self._tid("Simple Interest"), "outcome": "incorrect"},
+            {"topic_id": self._tid("Solve a Proportion"), "outcome": "correct_first"},
+        ]
+        data = self._submit({
+            "current_course_id": self.courses["Grade 8"].id,
+            "current_unit_key": "g8-u2",
+            "results": results,
+        }).json()
+        reviews = self._reviews()
+        self.assertEqual(reviews["Simple Interest"].interval, 0)
+        self.assertGreaterEqual(reviews["Solve a Proportion"].interval, 21)
+        self.assertEqual(data["focus_units"], [{
+            "course_name": "Grade 7", "unit_name": "Percent Applications",
+            "correct": 0.0, "asked": 1,
+        }])
+
+    def test_weak_foundation_topics_are_selected_strong_ones_are_not(self):
+        results = [
+            {"topic_id": self._tid("Absolute difference between two numbers"), "outcome": "incorrect"},
+            {"topic_id": self._tid("Percentage of a number"), "outcome": "correct_first"},
+        ]
+        data = self._submit({
+            "current_course_id": self.courses["Grade 8"].id,
+            "current_unit_key": "g8-u2",
+            "results": results,
+        }).json()
+        self.assertEqual(
+            self._selected_in(self.courses["Grade 6"]),
+            {"Absolute difference between two numbers"},
+        )
+        self.assertEqual(data["by_course"]["Grade 6"], 1)
+        self.assertEqual(self._reviews()["Absolute difference between two numbers"].interval, 0)
+        self.assertEqual(
+            [f["unit_name"] for f in data["focus_units"]], ["The Number System"],
+        )
+
+    def test_acing_a_current_unit_topic_only_lifts_that_topic(self):
+        results = [{"topic_id": self._tid("Linear Equations"), "outcome": "correct_first"}]
+        self._submit({
+            "current_course_id": self.courses["Grade 8"].id,
+            "current_unit_key": "g8-u2",
+            "results": results,
+        })
+        reviews = self._reviews()
+        self.assertTrue(2 <= reviews["Linear Equations"].interval <= 5)  # learning
+        self.assertEqual(reviews["Slope from Two Points"].interval, 0)    # still new
+
+    def test_current_unit_struggles_are_not_reported_as_focus_areas(self):
+        results = [{"topic_id": self._tid("Linear Equations"), "outcome": "unfamiliar"}]
+        data = self._submit({
+            "current_course_id": self.courses["Grade 8"].id,
+            "current_unit_key": "g8-u2",
+            "results": results,
+        }).json()
+        self.assertEqual(data["focus_units"], [])
+
+    def test_results_for_unrelated_topics_are_ignored(self):
+        algebra2 = make_course(course_name="Algebra II", grade_level=11)
+        stray = make_topic(algebra2, topic_name="Logarithm", generator_name="gcd")
+        data = self._submit({
+            "current_course_id": self.courses["Grade 8"].id,
+            "current_unit_key": "g8-u2",
+            "results": [{"topic_id": stray.id, "outcome": "incorrect"},
+                        {"topic_id": "junk", "outcome": "incorrect"}, "junk"],
+        }).json()
+        self.assertEqual(data["by_course"], {"Grade 8": 4, "Grade 7": 2})
+        self.assertFalse(UserTopicSelection.objects.filter(user=self.user, topic=stray).exists())
 
     def test_rerun_is_idempotent_and_preserves_history(self):
         body = {"current_course_id": self.courses["Grade 8"].id, "current_unit_key": "g8-u2"}

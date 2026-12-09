@@ -16,9 +16,10 @@ a wrong answer. Admins can change any topic's video from the Django admin.
 A progress dashboard shows each selected topic's SM-2 state (ease, interval,
 repetitions, due date), what's coming up in the next deck, and a per-day
 practice calendar that marks each day as completed, partial, or unpracticed. New
-students can skip manual topic-picking with a short **diagnostic**: a couple of
-profile questions plus a few generated problems infer their level per math
-category and pick starting topics with a pre-seeded review schedule.
+students can skip manual topic-picking with a ~45-question **diagnostic**: two
+profile questions plus generated problems spread across the units of their current
+course and the two courses before it estimate mastery per unit and topic, surface
+weak spots, and pick starting topics with a pre-seeded review schedule.
 
 Teachers get a separate side of the app: create **classes** that students join
 with a code, author **assignments** (a set of topics plus the fewest cards to

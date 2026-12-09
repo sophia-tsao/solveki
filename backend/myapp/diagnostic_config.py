@@ -1,10 +1,11 @@
 """Category taxonomy and pure selection/seeding logic for the diagnostic test.
 
 The diagnostic solves the onboarding "cold start": a new user faces ~340 topics
-with no idea which to pick. A few profile questions plus a handful of real
-generated problems infer the user's level per math *category*, and this module
-turns that into (a) which courses of each category to select and (b) how to seed
-each selected topic's SM-2 schedule.
+with no idea which to pick. Two profile questions (current course and unit) plus
+~43 real generated problems, spread across the units of the current course, the
+prior-year course, and the course before that, estimate the user's mastery per
+unit and per topic, and this module turns that into (a) which topics to select
+and (b) how to seed each selected topic's SM-2 schedule.
 
 Kept free of Django models and HTTP so the level-inference and seeding rules can
 be unit-tested in isolation (mirrors how ``myapp.srs`` is structured). The view
@@ -91,30 +92,175 @@ def seed_state_for_band(band):
     return ease, interval, reps
 
 
-# Blend of the diagnostic's calibration outcomes into a single 0..1 score, used to
-# pick one mastery band for the current course's already-learned (earlier) units.
-_OUTCOME_SCORE = {"correct_first": 1.0, "correct_second": 0.5, "incorrect": 0.0}
+# ---------------------------------------------------------------------------
+# Calibration: which problems to ask, and how to read the answers.
+#
+# The diagnostic asks ~43 generated problems (plus the two profile questions, ~45
+# in all) drawn from three *sections*, each a course split into units:
+#   - "current":    the units the student has reached in their current course
+#                   (the reported unit and every unit before it);
+#   - "prior":      the whole course they most likely took the year before;
+#   - "foundation": the whole course two years back, a short check for gaps.
+# Problems are spread round-robin across each section's units, so every unit is
+# probed once before any is probed twice. Answers are scored per topic and per
+# unit, so one weak unit no longer drags down (or hides behind) the rest.
+# ---------------------------------------------------------------------------
+
+# Calibration problems per run. With the two profile questions the diagnostic is
+# 45 questions; a student with less material (e.g. Grade 1, no prior course) gets
+# fewer, since a topic is never asked twice.
+NUM_CALIBRATION_PROBLEMS = 43
+
+# How the problem budget is split between sections, in priority order. A section
+# with fewer topics than its share hands the remainder to the others (current
+# first), so the budget is spent wherever there is material.
+SECTION_SHARES = [("current", 22), ("prior", 15), ("foundation", 6)]
+
+# Outcome -> 0..1 score. "unfamiliar" is the student saying "I haven't learned
+# this yet": as weak a signal of mastery as a miss, but recorded distinctly.
+OUTCOME_SCORE = {
+    "correct_first": 1.0, "correct_second": 0.5, "incorrect": 0.0, "unfamiliar": 0.0,
+}
+
+# Score a section is presumed to have before any evidence, i.e. what an untested
+# section falls back to: the current course's reached units default to
+# "learning", while the earlier courses are presumed mastered (the prior course
+# proficient, the foundation course not worth re-selecting).
+_SECTION_DEFAULT_SCORE = {"current": 0.6, "prior": 1.0, "foundation": 1.0}
+
+# Pseudo-observations of the parent estimate mixed into each estimate (simple
+# Bayesian shrinkage). A unit probed once leans on how the rest of its course
+# went instead of swinging all the way on a single answer.
+_SHRINK = 1.0
+
+# Per band rule, (minimum score, band) thresholds checked top-down; the band None
+# means "don't select". The current unit is what the student is learning right
+# now, so it tops out at "learning" however well its problems go (and the view
+# keeps its untested topics at "new").
+_SECTION_BANDS = {
+    "current_unit": [(0.75, "learning"), (0.0, "new")],
+    "current": [(0.8, "familiar"), (0.4, "learning"), (0.0, "new")],
+    "prior": [(0.8, "proficient"), (0.55, "familiar"), (0.3, "learning"), (0.0, "new")],
+    "foundation": [(0.75, None), (0.4, "learning"), (0.0, "new")],
+}
+
+# A probed unit (other than the current one) whose answers average below this is
+# reported back to the student as a focus area.
+FOCUS_THRESHOLD = 0.5
 
 
-def aggregate_learned_band(outcomes):
-    """Pick the mastery band for the current course's earlier (already-learned)
-    units from the diagnostic results.
+def band_for_score(rule, score):
+    """The SM-2 seeding band for a 0..1 mastery estimate under band rule ``rule``
+    (a section key, or "current_unit").
 
-    `outcomes` is the list of calibration outcome strings. The default is
-    "learning"; acing the problems bumps those units up to "familiar", while
-    mostly missing them drops them to "new" (needs frequent practice). The unit
-    the student is *currently* on is always seeded "new" by the caller — this only
-    governs the units behind it.
+    Returns None when the topic shouldn't be selected at all (a solid foundation
+    topic would only clutter the deck).
     """
-    scores = [_OUTCOME_SCORE[o] for o in outcomes if o in _OUTCOME_SCORE]
-    if not scores:
-        return "learning"
-    avg = sum(scores) / len(scores)
-    if avg >= 0.8:
-        return "familiar"
-    if avg < 0.4:
-        return "new"
-    return "learning"
+    for minimum, band in _SECTION_BANDS[rule]:
+        if score >= minimum:
+            return band
+    return _SECTION_BANDS[rule][-1][1]
+
+
+def _allocate(capacities, total):
+    """Split ``total`` problems across sections, capped at each one's capacity.
+
+    ``capacities`` is a list of ``(section_key, available_topic_count)`` in
+    priority order. Each section first gets its proportional share (capped at
+    its capacity); leftover budget then flows to sections with spare capacity,
+    in priority order.
+    """
+    shares = dict(SECTION_SHARES)
+    present = [k for k, cap in capacities if cap > 0]
+    share_total = sum(shares.get(k, 0) for k in present) or 1
+    quota = {
+        key: min(cap, round(total * shares.get(key, 0) / share_total)) if cap > 0 else 0
+        for key, cap in capacities
+    }
+    left = total - sum(quota.values())
+    for key, cap in capacities:
+        if left <= 0:
+            break
+        extra = min(left, cap - quota[key])
+        quota[key] += extra
+        left -= extra
+    # Rounding can overshoot by one; trim from the lowest-priority section.
+    for key, _ in reversed(capacities):
+        while left < 0 and quota[key] > 0:
+            quota[key] -= 1
+            left += 1
+    return quota
+
+
+def plan_calibration(sections, total, rng):
+    """Choose which topics to ask about, in the order to ask them.
+
+    ``sections`` is a list of ``(section_key, units)`` in priority order, where
+    ``units`` is an ordered list of topic lists (opaque items, one list per unit).
+    Returns ``[(section_key, topic), ...]`` with no topic repeated: each section's
+    quota is spread round-robin over its units (topics within a unit picked at
+    random), and the result is ordered foundation -> prior -> current, units in
+    curriculum order, so the run warms up on older material before reaching the
+    current course.
+    """
+    pools = [(key, [rng.sample(list(u), len(u)) for u in units if u]) for key, units in sections]
+    quota = _allocate([(k, sum(len(u) for u in us)) for k, us in pools], total)
+
+    picked = {}
+    for key, units in pools:
+        per_unit = [[] for _ in units]
+        need, depth = quota[key], 0
+        while need > 0:
+            progressed = False
+            for i, unit in enumerate(units):
+                if need > 0 and depth < len(unit):
+                    per_unit[i].append(unit[depth])
+                    need -= 1
+                    progressed = True
+            if not progressed:
+                break
+            depth += 1
+        picked[key] = [(key, t) for unit_picks in per_unit for t in unit_picks]
+
+    order = ["foundation", "prior", "current"]
+    keys = [k for k in order if k in picked] + [k for k in picked if k not in order]
+    return [item for k in keys for item in picked[k]]
+
+
+def _shrunk_mean(scores, prior_score):
+    return (sum(scores) + _SHRINK * prior_score) / (len(scores) + _SHRINK)
+
+
+def assess_section(section, units, outcomes_by_topic):
+    """Estimate mastery for every topic of a section from the calibration answers.
+
+    ``units`` is an ordered list of ``(unit_key, [topic_id, ...])``;
+    ``outcomes_by_topic`` maps a topic id to the outcome strings it got (unknown
+    strings are ignored). Returns ``(topic_scores, unit_scores)``:
+
+      - ``topic_scores``: topic id -> 0..1 estimate. A tested topic is scored on
+        its own answers; an untested one inherits its unit's estimate.
+      - ``unit_scores``: unit key -> ``(estimate, observed_mean_or_None, asked)``.
+        The estimate blends the unit's answers with the section's overall
+        estimate, which in turn blends all the section's answers with the
+        section's presumed default, so thin evidence never swings a whole unit.
+    """
+    def scores_for(tid):
+        return [OUTCOME_SCORE[o] for o in outcomes_by_topic.get(tid, ()) if o in OUTCOME_SCORE]
+
+    all_scores = [s for _, tids in units for t in tids for s in scores_for(t)]
+    section_score = _shrunk_mean(all_scores, _SECTION_DEFAULT_SCORE.get(section, 0.6))
+
+    topic_scores, unit_scores = {}, {}
+    for unit_key, tids in units:
+        unit_obs = [s for t in tids for s in scores_for(t)]
+        unit_score = _shrunk_mean(unit_obs, section_score)
+        observed = sum(unit_obs) / len(unit_obs) if unit_obs else None
+        unit_scores[unit_key] = (unit_score, observed, len(unit_obs))
+        for t in tids:
+            own = scores_for(t)
+            topic_scores[t] = sum(own) / len(own) if own else unit_score
+    return topic_scores, unit_scores
 
 
 # Georgia-curriculum unit taxonomy. Each course maps to an ordered list of units
@@ -517,6 +663,20 @@ def learned_unit_topic_names(course_name, unit_key):
         if unit["key"] == unit_key:
             return names
     return names
+
+
+def learned_units(course_name, unit_key):
+    """The unit dicts up to and including ``unit_key``, in curriculum order.
+
+    Same frontier rule (and same whole-course fallback for an unknown key) as
+    ``learned_unit_topic_names``, but keeps the unit grouping so the calibration
+    can spread its problems across units.
+    """
+    units = units_for_course(course_name)
+    for i, unit in enumerate(units):
+        if unit["key"] == unit_key:
+            return units[: i + 1]
+    return list(units)
 
 
 def current_unit_topic_names(course_name, unit_key):

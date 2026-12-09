@@ -13,7 +13,7 @@ function diagnosticButtonLabel(userId) {
   const status = readDiagnostic(userId)?.status;
   if (status === 'in_progress') return 'Resume diagnostic';
   if (status === 'completed') return 'Retake diagnostic';
-  return 'Not sure where to start? Take the 5-question diagnostic';
+  return 'Not sure where to start? Take the 45-question diagnostic';
 }
 
 const log = createLogger('courses');
