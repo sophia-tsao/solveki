@@ -1,0 +1,111 @@
+name: Staging deploy and performance check
+
+# On every push to staging that touches the backend: wait for that commit's
+# backend tests, migrate the staging database, deploy the staging backend, then
+# measure real latency against budgets (scripts/perf/perf_budgets.json) and run
+# the idle check. Staging then always runs the staging branch's code, so both
+# checks test the pushed commit rather than whatever was deployed last.
+#
+# Google Cloud sign-in is keyless (workload identity federation): only
+# workflows from this repo's staging branch can act as the deploy service
+# account. One-time setup: scripts/perf/setup_github_deploy.sh.
+on:
+  push:
+    branches: [staging]
+    paths:
+      - "backend/**"
+      - "scripts/perf/**"
+      - ".github/workflows/staging-deploy.yml"
+      - ".github/workflows/staging-idle-check.yml"
+  workflow_dispatch:
+
+# Queue rather than cancel: stopping a run mid-migration or mid-deploy is worse
+# than deploying twice.
+concurrency:
+  group: staging-deploy
+  cancel-in-progress: false
+
+env:
+  REGION: us-central1
+  SERVICE: solveki-backend-staging
+  API: https://solveki-backend-staging-889079853058.us-central1.run.app
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write  # for the keyless Google Cloud sign-in
+      actions: read  # to find this commit's backend-tests run
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Wait for this commit's backend tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Don't deploy code whose tests fail. A push that changed only
+          # scripts/perf or the workflows has no backend-tests run; deploy it
+          # after a short wait.
+          for i in $(seq 1 120); do
+            run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow backend-tests.yml \
+              --commit "$GITHUB_SHA" --json status,conclusion --jq '.[0]')
+            if [ -z "$run" ]; then
+              [ "$i" -ge 6 ] && { echo "No backend-tests run for this commit; deploying."; exit 0; }
+            elif [ "$(echo "$run" | jq -r .status)" = completed ]; then
+              conclusion=$(echo "$run" | jq -r .conclusion)
+              echo "Backend tests: $conclusion"
+              [ "$conclusion" = success ] && exit 0
+              echo "::error::Backend tests did not pass for this commit; not deploying."
+              exit 1
+            fi
+            sleep 30
+          done
+          echo "::error::Timed out waiting for backend tests."
+          exit 1
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Migrate the staging database
+        working-directory: backend
+        run: |
+          pip install .
+          # Migrate before deploying, as for production: the schema-
+          # compatibility check makes sure the running (old) code works on it.
+          DATABASE_URL=$(gcloud secrets versions access latest --secret solveki-staging-database-url)
+          echo "::add-mask::$DATABASE_URL"
+          DEBUG=1 DATABASE_URL="$DATABASE_URL" python manage.py migrate --noinput
+
+      - name: Deploy the staging backend
+        run: |
+          # A source deploy keeps the service's env vars and secrets.
+          gcloud run deploy "$SERVICE" --source backend --region "$REGION" --quiet
+
+  performance:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Check latency budgets
+        env:
+          PERF_LOGIN_TOKEN: ${{ secrets.PERF_LOGIN_TOKEN }}
+        run: python scripts/perf/perf_check.py
+
+  idle-check:
+    needs: performance
+    uses: ./.github/workflows/staging-idle-check.yml

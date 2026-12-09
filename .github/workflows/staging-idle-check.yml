@@ -5,12 +5,11 @@ name: Staging idle check
 # requests that need the database and require every one to succeed. On
 # 2026-12-03 the first request after a quiet spell failed with a 500.
 #
-# This checks the code that's *deployed* on staging, not the pushed commit, so
-# it runs on pushes to the staging branch (the frontend's staging deploy), on a
-# schedule, and by hand. The CI tests cover each commit.
+# Runs after each staging deploy (called by staging-deploy.yml, so it tests the
+# commit that was just deployed), on a schedule, and by hand. The CI tests
+# cover each commit.
 on:
-  push:
-    branches: [staging]
+  workflow_call:
   schedule:
     - cron: "17 */6 * * *"  # every 6 hours
   workflow_dispatch:

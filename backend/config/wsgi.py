@@ -37,12 +37,23 @@ from django.urls import get_resolver
 get_resolver().url_patterns
 _t_urls = time.perf_counter()
 
+# Problem generators (sympy, mathgenerator) load on first use. Load them here,
+# while startup still has the boosted CPU and before Cloud Run routes traffic to
+# this instance, instead of in the first student's /deck/ request (that took
+# ~17 s on a fresh instance). See problems.warm_generators.
+from myapp.views.problems import warm_generators
+
+_warmed = warm_generators()
+_t_warm = time.perf_counter()
+
 logging.getLogger('myapp.startup').info(
     'cold start (pid %d): import django=%.3fs, get_wsgi_application=%.3fs, '
-    'URLconf+views/generators import=%.3fs, total wsgi load=%.3fs',
+    'URLconf+views import=%.3fs, generator warm-up (%d)=%.3fs, total wsgi load=%.3fs',
     os.getpid(),
     _t_import - _t_start,
     _t_setup - _t_import,
     _t_urls - _t_setup,
-    _t_urls - _t_start,
+    _warmed,
+    _t_warm - _t_urls,
+    _t_warm - _t_start,
 )
