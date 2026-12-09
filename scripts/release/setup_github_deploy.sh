@@ -22,6 +22,8 @@
 #   - repo variable GCP_WIF_PROVIDER, secret PERF_LOGIN_TOKEN
 #   - environments backend-staging and backend-production, each with its own
 #     GCP_DEPLOY_SA variable; backend-production restricted to staging
+#   - environment release-approval: every release waits there for
+#     RELEASE_APPROVER to approve it before production
 #   - "Allow GitHub Actions to create and approve pull requests", so the
 #     release can open the staging -> main PR
 #
@@ -44,6 +46,8 @@ PROD_RUNTIME=$PROJECT_NUMBER-compute@developer.gserviceaccount.com
 POOL=github
 PROVIDER=github-actions
 POOL_ID=projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/$POOL
+# GitHub user who approves releases before production.
+RELEASE_APPROVER=${RELEASE_APPROVER:-sophia-tsao}
 GH=${GH:-gh}
 
 gcloud config set project "$PROJECT" >/dev/null
@@ -136,6 +140,19 @@ if ! "$GH" api "repos/$REPO/environments/backend-production/deployment-branch-po
     -f name=staging -f type=branch >/dev/null
 fi
 "$GH" variable set GCP_DEPLOY_SA --repo "$REPO" --env backend-production --body "$PROD_DEPLOYER"
+
+# Releases wait here for a person before production. Self-review is allowed:
+# the reviewer is usually the one who pushed.
+reviewer_id=$("$GH" api "users/$RELEASE_APPROVER" --jq .id)
+cat <<JSON | "$GH" api -X PUT "repos/$REPO/environments/release-approval" --input - >/dev/null
+{"reviewers": [{"type": "User", "id": $reviewer_id}], "prevent_self_review": false,
+ "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+JSON
+if ! "$GH" api "repos/$REPO/environments/release-approval/deployment-branch-policies" \
+    --jq '.branch_policies[].name' | grep -qx staging; then
+  "$GH" api -X POST "repos/$REPO/environments/release-approval/deployment-branch-policies" \
+    -f name=staging -f type=branch >/dev/null
+fi
 
 # The repo-level GCP_DEPLOY_SA predates the environments. Remove it so a job
 # missing its environment's variable fails instead of falling back to it.

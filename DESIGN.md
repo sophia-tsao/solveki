@@ -1561,12 +1561,15 @@ be configured versus local dev (where both sit on `localhost`):
 
 ### Build and deploy mechanics
 
-- **Releases are automatic.** Every push to `staging` runs
-  `.github/workflows/release.yml`. It runs all test suites, deploys the staging
-  backend, checks staging's latency budgets and idle behaviour, deploys the same
-  image to production, then merges `staging` into `main` (Vercel deploys `main`
-  as the production frontend). Any failure stops the release, and production is
-  only touched if everything before it passed. Nothing is pushed to `main`
+- **Releases.** Every push to `staging` runs `.github/workflows/release.yml`.
+  It runs all test suites, deploys the staging backend, and checks staging's
+  latency budgets and idle behaviour, all automatically. It then waits for a
+  person to approve it (the `release-approval` environment: "Review
+  deployments" on the run page). Once approved, it deploys the same image to
+  production and merges `staging` into `main` (Vercel deploys `main` as the
+  production frontend). Any failure stops the release before production; an
+  approved release whose commit is no longer staging's newest stops too, so
+  approve the newest one. Nothing is pushed to `main`
   directly: branch protection requires a PR from `staging` (the `from-staging`
   check). One-time setup: `scripts/release/setup_github_deploy.sh`.
 - **Backend.** A `Dockerfile` (`python:3.13-slim` → `pip install .` →
