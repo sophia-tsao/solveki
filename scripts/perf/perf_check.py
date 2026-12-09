@@ -1,6 +1,6 @@
 """Measure real request latency on the staging backend and fail on a blown budget.
 
-Run by .github/workflows/staging-deploy.yml right after it deploys staging, so
+Run by .github/workflows/release.yml right after it deploys staging, so
 the first requests hit a brand-new instance. Budgets live in perf_budgets.json.
 
 Each budget is checked against the server's own time (the Server-Timing header

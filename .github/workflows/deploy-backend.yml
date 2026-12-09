@@ -1,0 +1,135 @@
+name: Deploy backend
+
+# One backend deploy, called by release.yml for staging and then production:
+#
+#   1. Create a revision of the new code that gets no traffic yet.
+#   2. Migrate the database (`migrate` only applies pending migrations, so a
+#      release without new ones changes nothing). The old code keeps serving
+#      on the new schema meanwhile; backend-tests.yml's schema-compatibility
+#      job makes sure it can.
+#   3. Smoke-test the new revision on its own URL; stop here if it fails, with
+#      users still on the old revision.
+#   4. Send all traffic to it.
+#   5. Seed topics and courses (post_deploy). After the switch, because a new
+#      topic needs the new code's generator.
+#   6. Smoke-test the live URL. If step 5 or 6 fails, traffic goes back to the
+#      previous revision. The schema stays migrated, which the old code handles.
+#
+# Staging builds the image from source; production gets the image staging
+# built and tested, so both run exactly the same build.
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub environment (backend-staging or backend-production); holds GCP_DEPLOY_SA.
+        required: true
+        type: string
+      service:
+        description: Cloud Run service to deploy.
+        required: true
+        type: string
+      image:
+        description: Image to deploy. Empty builds backend/ from source.
+        required: false
+        type: string
+        default: ""
+      post-deploy-args:
+        description: Extra arguments for manage.py post_deploy.
+        required: false
+        type: string
+        default: ""
+    outputs:
+      image:
+        description: The deployed image, by digest.
+        value: ${{ jobs.deploy.outputs.image }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ steps.candidate.outputs.live_url }}
+    permissions:
+      contents: read
+      id-token: write  # for the keyless Google Cloud sign-in
+    outputs:
+      image: ${{ steps.candidate.outputs.image }}
+    env:
+      SERVICE: ${{ inputs.service }}
+      REGION: us-central1
+    steps:
+      - uses: actions/checkout@v4
+
+      # Keyless (workload identity federation). GCP_DEPLOY_SA is set per
+      # environment; see scripts/release/setup_github_deploy.sh.
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy the new revision with no traffic
+        id: candidate
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: |
+          before=$(gcloud run services describe "$SERVICE" --region "$REGION" --format=json)
+          # The revision serving now, to roll back to.
+          previous=$(jq -r '[.status.traffic[] | select(.percent > 0)] | max_by(.percent) | .revisionName' <<<"$before")
+          echo "Serving now: $previous"
+
+          if [ -n "$IMAGE" ]; then source=(--image "$IMAGE"); else source=(--source backend); fi
+          # A deploy keeps the service's env vars and secrets.
+          gcloud run deploy "$SERVICE" --region "$REGION" --quiet "${source[@]}" \
+            --no-traffic --tag candidate
+
+          after=$(gcloud run services describe "$SERVICE" --region "$REGION" --format=json)
+          revision=$(jq -r .status.latestCreatedRevisionName <<<"$after")
+          if [ "$revision" != "$(jq -r .status.latestReadyRevisionName <<<"$after")" ]; then
+            echo "::error::New revision $revision isn't ready."
+            exit 1
+          fi
+          image=$(gcloud run revisions describe "$revision" --region "$REGION" --format='value(status.imageDigest)')
+          {
+            echo "previous=$previous"
+            echo "revision=$revision"
+            echo "image=$image"
+            echo "candidate_url=$(jq -r '.status.traffic[] | select(.tag == "candidate") | .url' <<<"$after")"
+            echo "live_url=$(jq -r .status.url <<<"$after")"
+          } | tee -a "$GITHUB_OUTPUT"
+
+      - name: Migrate the database
+        run: scripts/release/run_job.sh "${{ steps.candidate.outputs.image }}" migrate --noinput
+
+      - name: Smoke-test the new revision
+        run: scripts/release/smoke.sh "${{ steps.candidate.outputs.candidate_url }}"
+
+      - name: Send all traffic to the new revision
+        id: switch
+        # --to-latest, not pinning the revision: the new revision is the latest
+        # ready one, and "latest" is what a manual `gcloud run deploy` expects.
+        run: gcloud run services update-traffic "$SERVICE" --region "$REGION" --quiet --to-latest
+
+      - name: Seed topics and courses
+        run: scripts/release/run_job.sh "${{ steps.candidate.outputs.image }}" post_deploy ${{ inputs.post-deploy-args }}
+
+      - name: Smoke-test the live service
+        run: scripts/release/smoke.sh "${{ steps.candidate.outputs.live_url }}"
+
+      - name: Roll back to the previous revision
+        if: failure() && steps.switch.outcome == 'success'
+        run: |
+          echo "::error::Release failed after the switch; sending traffic back to ${{ steps.candidate.outputs.previous }}."
+          gcloud run services update-traffic "$SERVICE" --region "$REGION" --quiet \
+            --to-revisions "${{ steps.candidate.outputs.previous }}=100"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## ${{ inputs.environment }}: $SERVICE"
+            echo "- Revision: \`${{ steps.candidate.outputs.revision }}\` (was \`${{ steps.candidate.outputs.previous }}\`)"
+            echo "- Image: \`${{ steps.candidate.outputs.image }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

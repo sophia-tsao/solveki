@@ -1,11 +1,16 @@
 name: Frontend tests
 
 on:
-  # Every push to any branch (push checks also show on the branch's PR).
+  # Every push to any branch except staging (push checks also show on the
+  # branch's PR). On staging, release.yml calls this workflow instead and only
+  # deploys if it passes; the path filter doesn't apply there, so every release
+  # runs every suite.
   push:
+    branches-ignore: [staging]
     paths:
       - "frontend/**"
       - ".github/workflows/frontend-tests.yml"
+  workflow_call:
 
 jobs:
   test:

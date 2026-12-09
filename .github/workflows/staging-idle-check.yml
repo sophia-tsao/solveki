@@ -5,17 +5,19 @@ name: Staging idle check
 # requests that need the database and require every one to succeed. On
 # 2026-12-03 the first request after a quiet spell failed with a 500.
 #
-# Runs after each staging deploy (called by staging-deploy.yml, so it tests the
-# commit that was just deployed), on a schedule, and by hand. The CI tests
-# cover each commit.
+# Runs after each staging deploy (called by release.yml, so it tests the commit
+# that was just deployed, and a failure stops the release), on a schedule, and
+# by hand. The CI tests cover each commit.
 on:
   workflow_call:
   schedule:
     - cron: "17 */6 * * *"  # every 6 hours
   workflow_dispatch:
 
+# Keyed by event so a scheduled or manual run never cancels a release's check
+# (a called workflow sees the caller's event, "push").
 concurrency:
-  group: staging-idle-check
+  group: staging-idle-check-${{ github.event_name }}
   cancel-in-progress: true
 
 env:

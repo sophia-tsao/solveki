@@ -1,0 +1,154 @@
+name: Release
+
+# Every push to staging is a release candidate. If every step passes it ships:
+#
+#   tests (backend, schema compatibility, frontend, E2E)
+#     -> staging backend (migrate, deploy, seed; deploy-backend.yml)
+#     -> staging performance budgets, then the idle check
+#     -> production backend (same image, same steps)
+#     -> merge staging into main, which Vercel deploys as the production frontend
+#
+# Any failure stops the release. Production is untouched unless it gets there;
+# a failed production deploy rolls its traffic back (deploy-backend.yml). Fix
+# forward on staging, which starts a new release.
+#
+# The backend ships before the frontend, so new frontend code always finds its
+# API; keep backend changes working for the old frontend for those minutes.
+#
+# One-time setup: scripts/release/setup_github_deploy.sh.
+on:
+  push:
+    branches: [staging]
+  workflow_dispatch:  # re-run a release of staging's current commit
+
+# One release at a time, and never cancel one: stopping mid-migration or
+# mid-deploy is worse than waiting. If several pushes queue up, GitHub keeps
+# only the newest waiting run, which includes the others' commits.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  backend-tests:
+    if: github.ref == 'refs/heads/staging'
+    uses: ./.github/workflows/backend-tests.yml
+
+  frontend-tests:
+    if: github.ref == 'refs/heads/staging'
+    uses: ./.github/workflows/frontend-tests.yml
+
+  e2e-tests:
+    if: github.ref == 'refs/heads/staging'
+    uses: ./.github/workflows/e2e-tests.yml
+
+  staging:
+    needs: [backend-tests, frontend-tests, e2e-tests]
+    uses: ./.github/workflows/deploy-backend.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      environment: backend-staging
+      service: solveki-backend-staging
+      post-deploy-args: --perf-account
+
+  performance:
+    needs: staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Check latency budgets
+        env:
+          API: https://solveki-backend-staging-889079853058.us-central1.run.app
+          PERF_LOGIN_TOKEN: ${{ secrets.PERF_LOGIN_TOKEN }}
+        run: python scripts/perf/perf_check.py
+
+  idle-check:
+    needs: performance
+    uses: ./.github/workflows/staging-idle-check.yml
+
+  # If staging moved on while this release ran, the newer commit's release
+  # (queued behind this one) ships it instead. Shipping this one would merge
+  # the newer, untested commits into main along with it.
+  still-latest:
+    needs: idle-check
+    runs-on: ubuntu-latest
+    outputs:
+      latest: ${{ steps.check.outputs.latest }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/staging" --jq .object.sha)
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "latest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::staging is now at $head; its own release will ship it, so this one stops here."
+            echo "latest=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  production:
+    needs: [staging, still-latest]
+    if: needs.still-latest.outputs.latest == 'true'
+    uses: ./.github/workflows/deploy-backend.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      environment: backend-production
+      service: solveki-backend
+      image: ${{ needs.staging.outputs.image }}
+
+  promote:
+    needs: production
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      statuses: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Mark the commit as through staging
+        # main's branch protection requires a "from-staging" check. The
+        # promotion gate normally reports it, but a PR opened by this workflow
+        # doesn't start other workflows, so report it here.
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=success \
+            -f context=from-staging -f target_url="$RUN_URL" \
+            -f description="Released through staging by the Release workflow"
+
+      - name: Merge staging into main
+        run: |
+          ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .ahead_by)
+          if [ "$ahead" = 0 ]; then
+            echo "main already has $GITHUB_SHA."
+            exit 0
+          fi
+          pr=$(gh pr list --base main --head staging --state open --json number --jq '.[0].number // empty')
+          if [ -z "$pr" ]; then
+            url=$(gh pr create --base main --head staging --title "Release ${GITHUB_SHA::7}" \
+              --body "Automatic release of $GITHUB_SHA: tested, deployed to staging and production, and checked by $RUN_URL.")
+            pr=${url##*/}
+          fi
+          # --match-head-commit: merge only the commit that was tested. GitHub
+          # computes a new PR's mergeability in the background, so retry.
+          for attempt in $(seq 1 10); do
+            if gh pr merge "$pr" --merge --match-head-commit "$GITHUB_SHA"; then
+              echo "## Released $GITHUB_SHA to main (PR #$pr)" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::Production runs $GITHUB_SHA but PR #$pr didn't merge, so main is behind. Merge it by hand."
+          exit 1

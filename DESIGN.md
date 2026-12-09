@@ -1561,21 +1561,34 @@ be configured versus local dev (where both sit on `localhost`):
 
 ### Build and deploy mechanics
 
+- **Releases are automatic.** Every push to `staging` runs
+  `.github/workflows/release.yml`. It runs all test suites, deploys the staging
+  backend, checks staging's latency budgets and idle behaviour, deploys the same
+  image to production, then merges `staging` into `main` (Vercel deploys `main`
+  as the production frontend). Any failure stops the release, and production is
+  only touched if everything before it passed. Nothing is pushed to `main`
+  directly: branch protection requires a PR from `staging` (the `from-staging`
+  check). One-time setup: `scripts/release/setup_github_deploy.sh`.
 - **Backend.** A `Dockerfile` (`python:3.13-slim` → `pip install .` →
   `collectstatic` → `gunicorn --bind :$PORT config.wsgi:application`) defines the
-  image. Deploy from the `backend/` directory with the service named explicitly:
-  `gcloud run deploy solveki-backend --project solveki --region us-central1
-  --source .`. Naming it matters — a bare `gcloud run deploy` defaults the service
-  name to the current folder, which creates a *new* service (new URL) instead of
-  redeploying. Production config (secret, database URL, allowed hosts, origins) is
-  passed as Cloud Run env vars.
+  image. `deploy-backend.yml` deploys it: staging builds from source, production
+  reuses that exact image. Each deploy creates a no-traffic revision, migrates,
+  smoke-tests the revision on its own URL, switches traffic, runs `manage.py
+  post_deploy` (`seed_topics`, `seed_courses`), and smoke-tests again. A failure
+  after the switch sends traffic back to the previous revision. Config (secret,
+  database URL, allowed hosts, origins) lives on the Cloud Run services as env
+  vars and Secret Manager refs; a deploy keeps it. To deploy by hand, name the
+  service: a bare `gcloud run deploy` defaults the service name to the current
+  folder, which creates a *new* service (new URL).
 - **Database.** A Neon project provides the Postgres instance; use its **pooled**
-  connection string (host contains `-pooler`) for serverless compute. Migrations
-  are a **separate step from the code deploy** and must be run against Neon
-  whenever a deploy includes a new migration (`DATABASE_URL=… python manage.py
-  migrate`). The deployed image does *not* run `migrate` on boot, so shipping code
-  that references a new column without applying its migration first 500s every
-  request that touches that table (`UndefinedColumn`) until the migration is run.
+  connection string (host contains `-pooler`) for serverless compute. The image
+  does *not* run `migrate` on boot. The release runs it as a Cloud Run job
+  (`<service>-manage`, `scripts/release/run_job.sh`) with the new image and the
+  service's own account, env and secrets, so GitHub never sees the database URL.
+  Migrations run *before* traffic moves, so the old code briefly runs on the
+  new schema; `backend-tests.yml`'s schema-compatibility job makes sure it can
+  (add columns nullable or with `db_default`; drop a column only once `main` no
+  longer uses it).
 - **Frontend.** Vercel builds with root directory `frontend`, framework preset
   Vite. `VITE_API_URL` (the Cloud Run URL) and `VITE_GOOGLE_CLIENT_ID` are set as
   build-time env vars — Vite inlines `VITE_*` values at build time.
