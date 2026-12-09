@@ -1168,7 +1168,7 @@ def _unit_circle_coterminal():
     value = math.sin(math.radians(base))
     a = lambda d: angle_tex(d, unit)  # noqa: E731
     arg = rf"\left({a(angle)}\right)" if unit == RADIANS else f"({a(angle)})"
-    problem = f"Evaluate $\\sin{arg}$. Round your answer to the nearest thousandth if it is irrational."
+    problem = f"Evaluate $\\sin{arg}$. {pc._EXACT_OR_ROUND}"
     solution = num(value)
     s = Steps()
     if unit == RADIANS:
@@ -1178,7 +1178,7 @@ def _unit_circle_coterminal():
         s.step("Remove full turns of $360^\\circ$.", f"{angle} - ({turns})(360) = {base}")
         s.step("Evaluate at the coterminal angle.", rf"\sin {base}^\circ \approx {solution}")
     s.answer(solution)
-    return problem, solution, s.done()
+    return problem, solution, s.done(), accept.exact(value)
 
 
 @pc.pc_unit_circle_cos.variant("angle_from_value")

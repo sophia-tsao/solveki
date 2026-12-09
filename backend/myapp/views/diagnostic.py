@@ -1,11 +1,14 @@
 """Diagnostic-test endpoints: onboarding "cold start" solver.
 
-Three views back the short diagnostic (two questions + three problems):
-  - GET  /diagnostic/config/  the course list, and the Georgia-curriculum units
-                              per course for the "which unit" question.
-  - POST /diagnostic/start/   three generated problems from the units the student
-                              has already learned in their current course.
-  - POST /diagnostic/submit/  current course + unit -> selections + SM-2 seed.
+Three views back the diagnostic (two profile questions + ~43 problems):
+  - GET  /diagnostic/config/  the course list, the Georgia-curriculum units per
+                              course for the "which unit" question, and the
+                              problem budget (for the progress bar).
+  - POST /diagnostic/start/   generated problems spread across the units of the
+                              current course (reached so far), the prior-year
+                              course, and the course before that.
+  - POST /diagnostic/submit/  current course + unit + per-problem outcomes ->
+                              per-topic selections + SM-2 seeds.
 
 The unit taxonomy and seeding rules are pure and live in
 ``myapp.diagnostic_config``; this module resolves them against the database,
@@ -23,11 +26,14 @@ from django.views.decorators.csrf import csrf_exempt
 
 from ..models import Course, UserTopicSelection, TopicReview
 from ..diagnostic_config import (
-    aggregate_learned_band,
+    FOCUS_THRESHOLD,
+    NUM_CALIBRATION_PROBLEMS,
+    assess_section,
+    band_for_score,
     category_of_course_name,
     course_sort_key,
-    current_unit_topic_names,
-    learned_unit_topic_names,
+    learned_units,
+    plan_calibration,
     seed_state_for_band,
     units_for_course,
 )
@@ -37,12 +43,6 @@ from .deck import _regenerate_deck_tail, _client_today
 from .assignments import _assigned_topic_ids
 
 logger = logging.getLogger(__name__)
-
-# The diagnostic is a fixed five questions: two profile questions (current course,
-# current unit) then this many calibration problems, all drawn from units the
-# student has already learned in their current course.
-NUM_CALIBRATION_PROBLEMS = 3
-
 
 def _prior_course(current_course):
     """The single course the student most likely took the year before, or None.
@@ -102,29 +102,64 @@ def diagnostic_config(request):
         {"id": c.id, "course_name": c.course_name, "grade_level": c.grade_level}
         for c in courses_qs
     ]
-    return JsonResponse({"courses": courses, "units_by_course": units_by_course})
+    return JsonResponse({
+        "courses": courses,
+        "units_by_course": units_by_course,
+        "num_calibration_problems": NUM_CALIBRATION_PROBLEMS,
+    })
 
 
-def _learned_topics(course, unit_key):
-    """Usable topics of ``course`` in the units up to and including ``unit_key``.
+def _unit_groups(course, units):
+    """Group ``course``'s usable topics by ``units`` (authored unit dicts).
 
-    Ordered by id (curriculum order) so any downstream slicing is deterministic.
+    Returns ``[(unit_key, unit_name, [Topic, ...]), ...]`` in unit order, topics
+    by id, units with no usable topic dropped.
     """
-    learned_names = learned_unit_topic_names(course.course_name, unit_key)
-    topics = [t for t in _usable_topics(course) if t.topic_name in learned_names]
-    topics.sort(key=lambda t: t.id)
-    return topics
+    by_name = {t.topic_name: t for t in _usable_topics(course)}
+    groups = []
+    for unit in units:
+        topics = sorted((by_name[n] for n in unit["topics"] if n in by_name), key=lambda t: t.id)
+        if topics:
+            groups.append((unit["key"], unit["name"], topics))
+    return groups
+
+
+def _sections(current_course, unit_key):
+    """The diagnostic's sections for a student: ``[(key, course, groups), ...]``.
+
+    In priority order: "current" (the reached units of the current course),
+    "prior" (all of the prior-year course) and "foundation" (all of the course
+    before that). ``groups`` is as returned by ``_unit_groups``. A course with no
+    authored units is treated as one unnamed unit holding all its usable topics.
+    """
+    def groups_for(course, units):
+        if not units_for_course(course.course_name):
+            topics = sorted(_usable_topics(course), key=lambda t: t.id)
+            return [(None, None, topics)] if topics else []
+        return _unit_groups(course, units)
+
+    sections = [("current", current_course,
+                 groups_for(current_course, learned_units(current_course.course_name, unit_key)))]
+    prior = _prior_course(current_course)
+    if prior is not None:
+        sections.append(("prior", prior, groups_for(prior, units_for_course(prior.course_name))))
+        foundation = _prior_course(prior)
+        if foundation is not None:
+            sections.append(("foundation", foundation,
+                             groups_for(foundation, units_for_course(foundation.course_name))))
+    return sections
 
 
 @csrf_exempt
 @require_http_methods(["POST"])
 def diagnostic_start(request):
-    """Generate the calibration problems for the student's current course.
+    """Generate the calibration problems for the student.
 
-    Problems are drawn only from the units the student has already learned (the
-    reported current unit and the units before it), capped at
-    NUM_CALIBRATION_PROBLEMS. Ships the solution (matching the deck/problem
-    contract: grading is client-side).
+    Up to NUM_CALIBRATION_PROBLEMS problems, one per topic, spread round-robin
+    across the units of each section (see ``plan_calibration``): the reached
+    units of the current course (never units beyond the reported one), the
+    prior-year course, and the course two years back. Ships the solution
+    (matching the deck/problem contract: grading is client-side).
     """
     auth = _require_auth(request)
     if auth:
@@ -136,12 +171,18 @@ def diagnostic_start(request):
     problems = []
     course = Course.objects.filter(id=course_id).first() if course_id else None
     if course is not None:
-        topics = _learned_topics(course, unit_key)
-        random.shuffle(topics)
-        for topic in topics:
-            if len(problems) >= NUM_CALIBRATION_PROBLEMS:
-                break
-            made = _make_problem_for_topic(topic)
+        sections = _sections(course, unit_key)
+        plan = plan_calibration(
+            [(key, [topics for _, _, topics in groups]) for key, _, groups in sections],
+            NUM_CALIBRATION_PROBLEMS,
+            random.Random(),
+        )
+        for _section, topic in plan:
+            try:
+                made = _make_problem_for_topic(topic)
+            except Exception:  # one broken generator mustn't sink the whole run
+                logger.exception("Diagnostic problem generation failed for topic %s", topic.id)
+                made = None
             if made is None:
                 continue
             problems.append({
@@ -184,13 +225,20 @@ def _seed_reviews(user, seeds):
 def diagnostic_submit(request):
     """Turn the current course + unit + problem results into selections + SM-2 seeds.
 
-    Three seeding bands, matching the dashboard's mastery buckets:
-      - Current unit (the one the student is learning now): "new", due today.
-      - Earlier learned units of the current course (everything before the current
-        unit): one aggregate band from the calibration results — aced them ->
-        "familiar", bombed them -> "new", otherwise the default "learning".
-      - The prior-year course (one grade below): fully selected as "proficient".
-    Units the student hasn't reached yet are left unselected.
+    Every topic of each section gets a 0..1 mastery estimate (``assess_section``):
+    a tested topic from its own answer, an untested one from its unit's answers,
+    blended with the section's overall result so thin evidence can't swing a
+    unit. The estimate picks the topic's band (``band_for_score``):
+      - current unit (being learned now): "new", or "learning" if aced;
+      - earlier reached units of the current course: "new" / "learning" /
+        "familiar";
+      - prior-year course: "new" ... "proficient" (presumed proficient where
+        untested, as before);
+      - foundation course (two years back): selected only where it looks weak,
+        so a solid foundation doesn't clutter the deck.
+    Units the student hasn't reached yet are left unselected. The response also
+    lists ``focus_units``: probed units (outside the current one) that came out
+    weak, weakest first.
 
     The diagnostic owns the whole selection set: the user's existing selections
     are cleared first, so retaking with different answers resets to a clean slate
@@ -208,42 +256,55 @@ def diagnostic_submit(request):
     results = body.get("results") or []
     user = request.user
 
+    outcomes_by_topic = {}
+    for r in results:
+        if isinstance(r, dict) and isinstance(r.get("topic_id"), int):
+            outcomes_by_topic.setdefault(r["topic_id"], []).append(r.get("outcome"))
+
     current_course = Course.objects.filter(id=course_id).first() if course_id else None
     selections = []
     seeds = []
     summary = {}  # course_name -> selected topic count
-
-    def _seed(course, topics, band):
-        """Select ``topics`` of ``course`` and seed them into SM-2 band ``band``."""
-        if not topics:
-            return
-        ease, interval, reps = seed_state_for_band(band)
-        due = today if interval == 0 else today + datetime.timedelta(days=interval)
-        for topic in topics:
-            selections.append(UserTopicSelection(user=user, topic=topic))
-            seeds.append((topic.id, ease, interval, reps, due))
-        summary[course.course_name] = summary.get(course.course_name, 0) + len(topics)
+    focus = []    # (observed score, course order, unit order, entry)
+    seed_states = {}
 
     if current_course is not None:
-        topics = sorted(_usable_topics(current_course), key=lambda t: t.id)
-        learned_names = learned_unit_topic_names(current_course.course_name, unit_key)
-        current_names = current_unit_topic_names(current_course.course_name, unit_key)
-        # Earlier learned units = everything learned except the current unit.
-        earlier_names = learned_names - current_names
+        for order, (section, course, groups) in enumerate(_sections(current_course, unit_key)):
+            def is_current_unit(key):
+                return section == "current" and key is not None and key == unit_key
 
-        current_topics = [t for t in topics if t.topic_name in current_names]
-        earlier_topics = [t for t in topics if t.topic_name in earlier_names]
+            topic_scores, unit_scores = assess_section(
+                section,
+                [(key, [t.id for t in topics]) for key, _, topics in groups],
+                outcomes_by_topic,
+            )
+            for unit_index, (key, name, topics) in enumerate(groups):
+                rule = "current_unit" if is_current_unit(key) else section
+                for topic in topics:
+                    score = topic_scores[topic.id]
+                    if rule == "current_unit" and topic.id not in outcomes_by_topic:
+                        # The unit being learned right now: only a topic the
+                        # student actually showed they know moves off "new".
+                        score = 0.0
+                    band = band_for_score(rule, score)
+                    if band is None:
+                        continue
+                    if band not in seed_states:
+                        seed_states[band] = seed_state_for_band(band)
+                    ease, interval, reps = seed_states[band]
+                    due = today if interval == 0 else today + datetime.timedelta(days=interval)
+                    selections.append(UserTopicSelection(user=user, topic=topic))
+                    seeds.append((topic.id, ease, interval, reps, due))
+                    summary[course.course_name] = summary.get(course.course_name, 0) + 1
 
-        # The current unit is freshly being learned: due today, unseen.
-        _seed(current_course, current_topics, "new")
-        # Earlier units get one aggregate band from how the calibration went.
-        outcomes = [r.get("outcome") for r in results if isinstance(r, dict)]
-        _seed(current_course, earlier_topics, aggregate_learned_band(outcomes))
-
-        # The prior-year course is assumed mastered: select it all as proficient.
-        prior = _prior_course(current_course)
-        if prior is not None:
-            _seed(prior, sorted(_usable_topics(prior), key=lambda t: t.id), "proficient")
+                _, observed, asked = unit_scores[key]
+                if not is_current_unit(key) and asked and observed < FOCUS_THRESHOLD:
+                    focus.append((observed, order, unit_index, {
+                        "course_name": course.course_name,
+                        "unit_name": name or course.course_name,
+                        "correct": round(observed * asked, 1),
+                        "asked": asked,
+                    }))
 
     # Reset to a clean slate so a retake reflects only the new results (any topics
     # selected before — by a prior diagnostic or by hand — are cleared), except
@@ -261,8 +322,13 @@ def diagnostic_submit(request):
     _regenerate_deck_tail(user, today)
 
     selected_count = sum(summary.values())
+    focus.sort(key=lambda f: f[:3])
     logger.info(
-        "Diagnostic for user %s selected %d topics across %s",
-        user.id, selected_count, sorted(summary),
+        "Diagnostic for user %s selected %d topics across %s (%d focus units, %d answers)",
+        user.id, selected_count, sorted(summary), len(focus), len(results),
     )
-    return JsonResponse({"selected_count": selected_count, "by_course": summary})
+    return JsonResponse({
+        "selected_count": selected_count,
+        "by_course": summary,
+        "focus_units": [f[3] for f in focus],
+    })

@@ -356,7 +356,7 @@ describe('CourseList', () => {
       mockList();
       renderWithClient(<CourseList userId={1} onStartDiagnostic={vi.fn()} />);
       await screen.findByText('Algebra');
-      expect(screen.getByRole('button', { name: /Take the 5-question diagnostic/ })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Take the 45-question diagnostic/ })).toBeInTheDocument();
     });
 
     it('offers to resume when a run is in progress', async () => {
@@ -380,7 +380,7 @@ describe('CourseList', () => {
       mockList();
       renderWithClient(<CourseList userId={2} onStartDiagnostic={vi.fn()} />);
       await screen.findByText('Algebra');
-      expect(screen.getByRole('button', { name: /Take the 5-question diagnostic/ })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Take the 45-question diagnostic/ })).toBeInTheDocument();
     });
   });
 });
