@@ -278,7 +278,17 @@ the same way every view calls `_require_auth`.
 - **Settings** — one-to-one per user; `language`, `questions_per_day`, and the
   user's `role` (`student`/`teacher`) plus `role_chosen`. Role rides along with
   the per-user config that `Settings.load(user)` provisions on demand rather than
-  living on a separate profile.
+  living on a separate profile. Also `angle_unit` (`degrees`/`radians`, blank
+  until the student picks one; see [Angle units](#angle-units)) and
+  `flag_count`, an admin-only count of the user's `ActivityFlag`s.
+- **AnswerRecord** — one row per graded card: `outcome`, `seconds`, the deck's
+  `assignment` (null for the review deck), and the card's page-focus summary
+  (`hidden_ms`, `blur_ms`, `panel_opens`, `unusual`; see
+  [Unusual-activity check-ins](#unusual-activity-check-ins)). It backs the
+  once-per-day grade and the teacher's accuracy and time figures.
+- **ActivityFlag** — one row per (user, date, deck) on which enough correct
+  answers were unusual (`unusual_cards` of `graded_cards`); never shown to the
+  student.
 - **DailyDeck** — per user + date + `assignment` (null for the student's
   review deck; see "Which deck" below); `problems` (JSON list of `{problem, solution,
   topic_id, kind}`), `current_index`, `attempts`, and `needs_regen`. `kind` is
@@ -331,6 +341,8 @@ Student privacy adds three more (see [Student privacy](#student-privacy)):
 | GET | `deck/` | `get_deck` (`?assignment=<id>` picks an assignment's deck, `?review=1` the review deck; see "Which deck") |
 | POST | `deck/advance/` | `advance_deck` |
 | POST | `deck/check/` | `check_answer` (grades an answer; the deck payload never carries the solution) |
+| POST | `deck/finish-now/` | `finish_assignment_now` (student: finish an assignment early) |
+| POST | `deck/angle-unit/` | `set_angle_unit` (switch the current card, and later ones, to degrees or radians) |
 | GET | `deck/test-solution/` | `test_solution` (E2E only; 404 unless `ENABLE_TEST_LOGIN`) |
 | GET | `dashboard/` | `view_dashboard` |
 | GET | `practice-calendar/` | `view_practice_calendar` |
@@ -341,6 +353,7 @@ Student privacy adds three more (see [Student privacy](#student-privacy)):
 | GET | `courses/<id>/topics` | `view_course_topics` |
 | PATCH | `courses/<id>/select` | `set_course_topics_selected` |
 | PATCH | `topics/<id>/select` | `toggle_topic` |
+| GET | `topics/<id>/example/` | `topic_example` (a fresh example problem with its answer and steps, for the topic pickers) |
 | GET | `diagnostic/config/` | `diagnostic_config` |
 | POST | `diagnostic/start/` | `diagnostic_start` |
 | POST | `diagnostic/submit/` | `diagnostic_submit` |
@@ -1036,6 +1049,38 @@ days reach `WEEKLY_GOAL_DAYS` (3) times their daily card setting.
 Proficiency bands follow `TopicReview.interval`: `<= 1` → New, `< 6` → Learning,
 `< 21` → Familiar, else → Proficient.
 
+### Unusual-activity check-ins
+
+A teacher can't see a student's screen, but a few browser signals hint that a
+correct answer may not be the student's own work. Solveki turns them into a
+prompt to check in, never a finding: each signal has innocent explanations,
+and a second device (a phone camera on the screen) leaves no trace at all.
+The student is never told and nothing changes on their side.
+
+- **Measuring (client).** `cardFocus.js` records raw measurements for the
+  card being answered: time the page was hidden (`hidden_ms`, another tab or
+  app), time it was visible but unfocused (`blur_ms`, `blurs`), and up to 10
+  settled page resizes, each with the time since focus was lost, the relative
+  width/height change, and whether the window or zoom changed too. They ride
+  along with `POST /deck/advance/` as `focus`. The browser only measures; it
+  holds no rules.
+- **Interpreting (server).** `activity_signals.py` validates and clamps the
+  values, then marks a correct answer `unusual` if a browser side panel
+  appeared to open (the page narrowed by at least 15% within 4s of losing
+  focus while the window and zoom stayed put, which is how Google Lens and
+  Chrome's AI side panels look on desktop) or the page was away for 10s or
+  more in total. Zooming, snapping or resizing the window doesn't count.
+- **Flagging.** `maybe_flag` raises one `ActivityFlag` for a deck-day once at
+  least 3 correct answers were unusual and they make up at least 30% of the
+  day's graded cards, and bumps `Settings.flag_count` when it does. Admins can
+  read that count in the database next to the user id, without names.
+- **Showing.** `overview_summary` adds a `check_in` item ("Worth a check-in:
+  …") to the teacher's Needs attention list for flags in recent days, and
+  `student_detail` lists them under `check_ins`. The wording
+  (`_check_in_note` in `views/teacher.py`) is built on the server and frames
+  the note as a reason to talk, so none of it ships in the JavaScript students
+  download.
+
 ## Student privacy
 
 > **Status: approved 2026-11-15. Deployed to production 2026-11-30 ([rollout](#rollout)
@@ -1371,9 +1416,23 @@ page by editing the URL — and the backend enforces the same on every endpoint.
 
 - **Student pages.** Practice UI in `MathProblem.jsx` /
   `MathProblemDisplay.jsx` / `MathProblemResponse.jsx` (problem rendering, answer
-  box, two-attempt flow). The card's top-right "Watch Video ↗" link opens the
+  box, two-attempt flow). The answer box is `MathAnswerField.jsx`, a MathLive
+  math field ("/" stacks a fraction, "^" raises an exponent, `sqrt`, `pi`,
+  `theta`, `>=`, `abs`, `oo` draw their symbols) with a button row for the
+  same. MathLive loads in its own chunk on first use; until it loads, or if it
+  fails, the box is a plain text field. `mathAnswer.js` turns the field's LaTeX
+  into the plain text the generators write solutions in (`\frac{3}{4}` →
+  `3/4`, `6\sqrt{2}` → `6*sqrt(2)`, `2\frac{1}{2}` → `5/2`), so the graders
+  never see LaTeX. A wrong answer returns focus to the box. Cards whose problem
+  can be in either angle unit show a degrees/radians dropdown (see
+  [Angle units](#angle-units)), and `cardFocus.js` measures page focus for the
+  [check-ins](#unusual-activity-check-ins). The card's top-right "Watch Video ↗" link opens the
   backend-sent `learn_more_url` in a new tab, on both the question face and
   the wrong-answer face. Course selection is in `CourseList.jsx` / `CourseBar.jsx`;
+  hovering or clicking a topic name there (and in the teacher's
+  `AssignmentTopicPicker.jsx`) opens `TopicExample.jsx`, a popover with a
+  freshly generated example problem, its answer and its steps, fetched from
+  `GET /topics/<id>/example/` once per topic per session;
   `Dashboard.jsx`; the onboarding `Diagnostic.jsx`; `Assignments.jsx` (opening an
   assignment routes to its deck; its topics are already in the student's selection); `StudentClasses.jsx`.
   The student top bar has Review · Dashboard · Available Courses · Classes ·
@@ -1576,6 +1635,27 @@ be configured versus local dev (where both sit on `localhost`):
   migrate`). The deployed image does *not* run `migrate` on boot, so shipping code
   that references a new column without applying its migration first 500s every
   request that touches that table (`UndefinedColumn`) until the migration is run.
+  The reverse also bites: migrating ahead of the deploy left a NOT NULL column
+  without a default that the old code couldn't insert into, which broke
+  sign-up on 2026-11-30. So deploy and migrate together, and give new columns
+  a `db_default` so code that predates them can still insert rows. CI's
+  schema-compatibility job runs main's tests against each branch's migrated
+  schema to catch this before it ships.
+- **Idle connections.** Neon drops idle connections when its compute
+  suspends, and reusing a dead one failed the first request after a quiet
+  spell ("SSL connection has been closed unexpectedly"). Connections are kept
+  at most 60s (`conn_max_age=60`) and health-checked before reuse
+  (`conn_health_checks`). `test_db_resilience.py` kills the connection
+  server-side, as Neon does, and checks sign-in still works, and
+  `staging-idle-check.yml` idles the staging backend past Neon's suspend before
+  requiring every request to succeed. Sign-in in the SPA also retries once on a
+  5xx or network error.
+- **Staging first.** New code reaches the `staging` branch, and the staging
+  frontend and backend (`solveki-backend-staging`), before `main`. A pull
+  request then promotes `staging` to `main`; branch protection on `main`
+  requires the `from-staging` check from `promotion-gate.yml`, which fails any
+  pull request whose source isn't this repo's `staging`. After the merge,
+  production's backend is redeployed and migrated from `main`.
 - **Frontend.** Vercel builds with root directory `frontend`, framework preset
   Vite. `VITE_API_URL` (the Cloud Run URL) and `VITE_GOOGLE_CLIENT_ID` are set as
   build-time env vars — Vite inlines `VITE_*` values at build time.
@@ -1635,6 +1715,30 @@ decimals), and the answer is rounded once, by `num`, from the unrounded value.
 Inside `track_rounding`, `num` also records the *truncated* form, which the
 server stores as the card's `alternatives`, so a student who truncates to the
 stated place (2.666 for 8/3) is also marked correct.
+
+**Exact values.** A rounded answer whose exact value has a radical or pi
+(unit-circle sines, cosines, tangents and coordinates) also lists it with
+`_accept.exact(...)`, stored as an `exact:` alternative holding the value to
+full precision. Typed text with a radical or pi (`sqrt(2)/2`, `1/sqrt2`,
+`√2/2`, also after the question, as in `sin(pi/4)=sqrt(2)/2`) is parsed
+(numbers, `sqrt`, `pi`, `+ - * / ^` and parentheses only) and must equal that
+value *and* be simplified, as a typed fraction must be in lowest terms, so
+`2sqrt3/6` and `sqrt(8)/4` are wrong. `answers.py` and the frontend's
+`answerMatch.js` implement the same rules, kept in step by the shared cases in
+`frontend/src/answerCases.json`.
+
+### Angle units
+
+Trig problems that make sense in either unit can be served in degrees or
+radians. A generator that supports both calls `angle_unit()`
+(`generators/_angles.py`), which returns the student's choice while the deck
+builds a card, and its own default outside one (tests, `preview_steps`).
+Calling it is also what marks the problem as switchable, so only those cards
+show the dropdown. Picking a unit (`POST /deck/angle-unit/`) saves it to
+`Settings.angle_unit`, which later cards follow, and remakes the current card
+in the new unit: same topic and question type, new numbers. Attempts already
+used still count, and a card whose solution has been revealed can't switch
+(409), since that would hand out a fresh problem with the answer in view.
 
 The resolver still accepts a 2-tuple `(problem, solution)`, served with empty
 steps, which is what library generators return.

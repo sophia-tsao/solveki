@@ -13,6 +13,17 @@ often. Each card has a **Watch Video** link to a video that teaches its topic (a
 Khan Academy video wherever one exists), shown on the question and again after
 a wrong answer. Admins can change any topic's video from the Django admin.
 
+Answers are typed as textbook math: the answer box is a
+[MathLive](https://mathlive.io) field where "/" stacks a fraction, "^" raises
+an exponent and `sqrt`, `pi` or `>=` draw their symbols, with a button row for
+the same. Every correct spelling of an answer is accepted (equivalent forms,
+answers truncated instead of rounded, and exact values such as `sqrt(2)/2` on
+unit-circle cards, which must be simplified), and answers that come from a
+fixed set of words are dropdowns. Trig cards that can use either unit have a
+**degrees / radians** switch, remembered for later cards. Hovering or clicking
+a topic in the course picker (or the teacher's assignment builder) previews a
+freshly generated example problem with its answer and worked steps.
+
 A progress dashboard shows each selected topic's SM-2 state (ease, interval,
 repetitions, due date), what's coming up in the next deck, and a per-day
 practice calendar that marks each day as completed, partial, or unpracticed. New
@@ -45,7 +56,11 @@ struggling students and trouble-spot topics, and what's due soon), a class page
 with a students × topics progress grid, a per-assignment report with status
 counters that filter each student's completion, accuracy and proficiency on
 the assigned topics, and a per-student view of their SM-2 progress, assignment
-history and how they compare with their class.
+history and how they compare with their class. When several of a student's
+correct answers in a day came right after they left the page or opened a
+browser side panel (such as Google Lens), the teacher sees a "Worth a
+check-in" note: a prompt to talk, never a finding, and the student is never
+told. See [DESIGN.md](DESIGN.md#unusual-activity-check-ins).
 
 Problems are produced by Solveki's own generators under
 `backend/myapp/generators/`: one per topic, each returning a problem, an answer
@@ -151,13 +166,18 @@ The backend exposes a small JSON API under the app's URLs, including:
   with reviews of the teacher's earlier assignments) and `?review=1` the review
   deck (every selected topic); the app always sends one of them. Without
   either, one open assignment opens its deck, several return a list to choose
-  from, and none opens the review deck.
+  from, and none opens the review deck. Each advance also carries the card's
+  raw page-focus measurements, which feed the teacher's check-in notes.
+- `POST /deck/angle-unit/` — switch the current card (and later ones) between
+  degrees and radians
 - `POST /deck/check/` — grade an answer to the current card on the server; the
   solution is only returned once the card's attempts run out
 - `GET /dashboard/` — selected/upcoming topics with their SM-2 state
 - `GET /practice-calendar/` — per-day practice status for a calendar month
 - `GET /courses/`, `GET /courses/<id>/topics`, `PATCH /courses/<id>/select`,
   `GET /topics/`, `PATCH /topics/<id>/select` — course/topic browsing and selection
+- `GET /topics/<id>/example/` — a freshly generated example problem for a topic,
+  with its answer and steps (never stored, so sending the solution is safe)
 - `GET|PATCH /settings/`, `POST /settings/role/` — user settings and the one-time
   role choice (student/teacher)
 - `GET /diagnostic/config/`, `POST /diagnostic/start/`, `POST /diagnostic/submit/`
@@ -223,5 +243,21 @@ npm run test:e2e:ui         # interactive UI mode for debugging
 npx playwright show-report  # open the HTML report after a run
 ```
 
-The suite runs on every pull request via
+The suite runs on every push via
 [.github/workflows/e2e-tests.yml](.github/workflows/e2e-tests.yml).
+
+## Branches and releases
+
+New work goes to the `staging` branch first. Every push to any branch runs the
+backend, frontend and E2E workflows (each limited by a `paths` filter), and
+the backend workflow also runs main's tests against the branch's migrated
+schema, so a migration that would break the code still in production fails
+CI. A push to `staging` deploys the staging frontend, and
+[staging-idle-check.yml](.github/workflows/staging-idle-check.yml) lets the
+staging backend sit idle past Neon's suspend before requiring every request to
+succeed. Once staging works, a pull request promotes `staging` to `main`.
+Branch protection on `main` requires
+[promotion-gate.yml](.github/workflows/promotion-gate.yml)'s `from-staging`
+check, which fails any pull request into `main` that doesn't come from this
+repo's `staging`. See [DESIGN.md](DESIGN.md#build-and-deploy-mechanics) for
+how a release reaches production.
