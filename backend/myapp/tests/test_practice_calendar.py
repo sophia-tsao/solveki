@@ -1,9 +1,15 @@
 """Tests for the practice-calendar dashboard endpoint."""
 import datetime
+import json
+from unittest import mock
 
 from django.test import TestCase, Client
+from django.utils import timezone
 
-from myapp.models import DailyPractice, Settings, TopicReview
+from myapp.models import (
+    Assignment, AssignmentTopic, Classroom, DailyDeck, DailyPractice, Settings, StudentAssignment,
+    TopicReview,
+)
 from .factories import make_user, make_course, make_topic, select
 
 
@@ -101,3 +107,35 @@ class PracticeCalendarTests(TestCase):
         self.assertEqual((rec.answered, rec.total), (2, 2))
         data = self.client.get("/practice-calendar/?today=2026-08-16").json()
         self.assertEqual(data["days"]["2026-08-16"], "completed")
+
+    @mock.patch("myapp.views.mathgenerator.gcd", return_value=("$1+1=$", "$2$"))
+    def test_day_counts_cards_answered_in_every_deck(self, _gen):
+        """The day's record sums the review deck and each assignment's deck."""
+        own = make_topic(make_course(), topic_name="Own")
+        assigned = make_topic(make_course(), topic_name="Assigned")
+        select(self.user, own)
+        select(self.user, assigned)
+        assignment = Assignment.objects.create(teacher=make_user(), title="HW", deck_size=8)
+        AssignmentTopic.objects.create(assignment=assignment, topic=assigned)
+        StudentAssignment.objects.create(
+            assignment=assignment, student=self.user, status=StudentAssignment.IN_PROGRESS,
+            classroom=Classroom.objects.create(teacher=assignment.teacher, name="A", join_code="CAL001"),
+            started_at=timezone.now(),
+        )
+
+        def advance(query, n):
+            for number in range(1, n + 1):
+                self.client.post(
+                    f"/deck/advance/?today=2026-08-16&{query}",
+                    data=json.dumps({"from_number": number, "outcome": "correct_first"}),
+                    content_type="application/json",
+                )
+
+        self.client.get("/deck/?today=2026-08-16&review=1")
+        self.client.get(f"/deck/?today=2026-08-16&assignment={assignment.id}")
+        advance("review=1", 1)
+        advance(f"assignment={assignment.id}", 2)
+        decks = DailyDeck.objects.filter(user=self.user, date=datetime.date(2026, 8, 16))
+        self.assertEqual(sorted(d.current_index for d in decks), [1, 2])
+        rec = DailyPractice.objects.get(user=self.user, date=datetime.date(2026, 8, 16))
+        self.assertEqual(rec.answered, 3)

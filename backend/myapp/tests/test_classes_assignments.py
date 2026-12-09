@@ -958,6 +958,198 @@ class StartAssignmentTests(TestCase):
             self.client.post(f"/assignments/{a['id']}/play/").status_code, 403
         )
 
+    def _check(self, a, answer):
+        return self.client.post(
+            f"/deck/check/?assignment={a['id']}",
+            data=json.dumps({"answer": answer, "from_number": 1}),
+            content_type="application/json",
+        ).json()
+
+    def test_playing_again_keeps_an_attempted_card(self, gen):
+        # Every card is a different problem, so a rebuilt card would show.
+        numbers = iter(range(1000))
+        gen.side_effect = lambda: (f"Q{next(numbers)}", "4")
+        a, _ = self._setup_assignment(deck_size=8)
+        self.client.post(f"/assignments/{a['id']}/play/")
+        first = self._deck(a)
+        self.assertEqual(self._check(a, "5"), {"correct": False, "attempts_left": 1})
+        # "Keep practicing" rebuilds the unanswered tail, but mustn't hand the
+        # student a fresh card with fresh attempts in place of the one missed.
+        self.client.post(f"/assignments/{a['id']}/play/")
+        data = self._deck(a)
+        self.assertEqual((data["problem"], data["attempt"]), (first["problem"], 2))
+        self.assertEqual(self._check(a, "6")["attempts_left"], 0)
+
+    def test_playing_again_keeps_a_revealed_card_revealed(self, gen):
+        numbers = iter(range(1000))
+        gen.side_effect = lambda: (f"Q{next(numbers)}", "4")
+        a, _ = self._setup_assignment(deck_size=8)
+        self.client.post(f"/assignments/{a['id']}/play/")
+        first = self._deck(a)
+        self._check(a, "5")
+        self.assertEqual(self._check(a, "6")["attempts_left"], 0)
+        total = len(DailyDeck.objects.get(user=self.student, assignment_id=a["id"]).problems)
+        self.client.post(f"/assignments/{a['id']}/play/")
+        data = self._deck(a)
+        self.assertEqual(data["problem"], first["problem"])
+        self.assertEqual(data["revealed"]["solution"], "4")
+        self.assertEqual(self._check(a, "4"), {"correct": False, "attempts_left": 0, "solution": "4", "steps": []})
+        # Keeping the card doesn't add one to the assignment's planned work.
+        self.assertEqual(
+            len(DailyDeck.objects.get(user=self.student, assignment_id=a["id"]).problems), total,
+        )
+
+    def test_playing_again_still_rebuilds_an_untried_card(self, gen):
+        numbers = iter(range(1000))
+        gen.side_effect = lambda: (f"Q{next(numbers)}", "4")
+        a, _ = self._setup_assignment(deck_size=8)
+        self.client.post(f"/assignments/{a['id']}/play/")
+        first = self._deck(a)
+        self.client.post(f"/assignments/{a['id']}/play/")
+        data = self._deck(a)
+        self.assertNotEqual(data["problem"], first["problem"])
+        self.assertEqual(data["attempt"], 1)
+
+    def test_practicing_again_twice_in_a_day_keeps_one_deck(self, gen):
+        numbers = iter(range(1000))
+        gen.side_effect = lambda: (f"Q{next(numbers)}", "4")
+        settings = Settings.load(self.student)
+        settings.questions_per_day = 3
+        settings.save(update_fields=["questions_per_day"])
+        a, _ = self._setup_assignment(deck_size=4)
+        # Finished on an earlier day: no deck for it today yet.
+        StudentAssignment.objects.filter(assignment_id=a["id"], student=self.student).update(
+            status=StudentAssignment.COMPLETED, completion_pct=100,
+        )
+        self.client.post(f"/assignments/{a['id']}/play/")
+        first = self._deck(a)
+        self.assertFalse(first["assignment"]["open"])
+        self._advance(assignment=a)
+        self.client.post(f"/assignments/{a['id']}/play/")
+        decks = DailyDeck.objects.filter(user=self.student, assignment_id=a["id"])
+        self.assertEqual(decks.count(), 1)
+        deck = decks.get()
+        self.assertEqual((deck.current_index, deck.problems[0]["problem"]), (1, first["problem"]))
+        self.assertEqual(self._deck(a)["current_number"], 2)
+
+    def test_graduation_needs_the_accuracy_threshold(self, _gen):
+        from myapp import practice
+        # 8 cards, the topic solid by the end: one miss is 7/8 = 87.5%, at
+        # least GRADUATION_ACCURACY (85%); a miss and a second try is 6.5/8 =
+        # 81.25%, just under it.
+        for outcomes, graduates in (
+            (["incorrect"] + ["correct_first"] * 7, True),
+            (["incorrect", "correct_second"] + ["correct_first"] * 6, False),
+        ):
+            with self.subTest(outcomes=outcomes):
+                TopicReview.objects.filter(user=self.student).delete()
+                DailyTopicGrade.objects.filter(user=self.student).delete()
+                AnswerRecord.objects.filter(user=self.student).delete()
+                a, _ = self._setup_assignment(deck_size=8, due_at=self._due_today())
+                self._deck(a)
+                for outcome in outcomes:
+                    self._advance(outcome, a)
+                self.assertEqual(self._row(a).status, StudentAssignment.COMPLETED)
+                interval = TopicReview.objects.get(user=self.student, topic=self.picked).interval
+                if graduates:
+                    self.assertGreaterEqual(interval, practice.GRADUATION_INTERVAL)
+                else:
+                    self.assertLess(interval, practice.GRADUATION_INTERVAL)
+                DailyDeck.objects.filter(user=self.student).delete()
+
+    def test_graduation_threshold_is_inclusive(self, _gen):
+        from myapp import practice
+        from myapp.views.deck import _complete_assignment
+        a, _ = self._setup_assignment(deck_size=20)
+        today = timezone.localdate()
+        # 17 of 20 is exactly 85%; 16 and a second try is 82.5%.
+        for outcomes, interval in (
+            (["correct_first"] * 16 + ["correct_second"] + ["incorrect"] * 3, 1),
+            (["correct_first"] * 17 + ["incorrect"] * 3, practice.GRADUATION_INTERVAL),
+        ):
+            with self.subTest(outcomes=outcomes):
+                TopicReview.objects.update_or_create(
+                    user=self.student, topic=self.picked,
+                    defaults={"ease": 2.5, "interval": 1, "repetitions": 1, "due_date": today},
+                )
+                _complete_assignment(
+                    self.student, self._row(a), None, {self.picked.id: outcomes}, False, today, timezone.now(),
+                )
+                self.assertEqual(TopicReview.objects.get(user=self.student, topic=self.picked).interval, interval)
+
+    def test_advance_without_an_outcome_counts_no_card(self, _gen):
+        a, _ = self._setup_assignment(deck_size=8)
+        self._deck(a)
+        self.client.post(
+            f"/deck/advance/?assignment={a['id']}",
+            data=json.dumps({"from_number": 1}), content_type="application/json",
+        )
+        sa = self._row(a)
+        self.assertEqual(sa.cards_answered, 0)
+        # The card was still stepped past, so it's spent from the deck's budget.
+        self.assertEqual(sa.deck_answered, 1)
+        self.assertEqual(self._deck(a)["current_number"], 2)
+
+    def test_finishing_partway_through_relearning_keeps_the_relearning_cards(self, _gen):
+        from myapp import practice
+        today = timezone.localdate()
+        # The topic lapsed yesterday: today it's owed a 5-card relearning session.
+        TopicReview.objects.create(
+            user=self.student, topic=self.picked, ease=1.7, interval=1, repetitions=0, due_date=today,
+        )
+        DailyTopicGrade.objects.create(
+            user=self.student, topic=self.picked, date=today - timezone.timedelta(days=1),
+            applied_quality=1, snapshot_ease=1.8, snapshot_interval=4, snapshot_repetitions=2,
+        )
+        a, _ = self._setup_assignment(deck_size=4, due_at=self._due_today())
+        self.assertEqual(self._deck(a)["total"], practice.LAPSE_REVIEW_CARDS)
+        for _ in range(4):
+            data = self._advance(assignment=a)
+        # Four right answers finish the 4-card assignment, one card short of
+        # the relearning session; that card stays.
+        self.assertEqual(self._row(a).status, StudentAssignment.COMPLETED)
+        self.assertEqual((data["current_number"], data["total"]), (5, practice.LAPSE_REVIEW_CARDS))
+        deck = DailyDeck.objects.get(user=self.student, assignment_id=a["id"])
+        self.assertEqual(deck.problems[4]["topic_id"], self.picked.id)
+        self.assertTrue(self._advance(assignment=a)["completed"])
+
+    def test_rebuilding_the_review_deck_counts_reviews_answered_in_an_assignment_deck(self, _gen):
+        from myapp import practice
+        settings = Settings.load(self.student)
+        settings.questions_per_day = 1
+        settings.save(update_fields=["questions_per_day"])
+        [old] = self._backlog(1)
+        week = timezone.localtime() + timezone.timedelta(days=6)
+        a, _ = self._setup_assignment(deck_size=20, due_at=week)
+
+        def required(deck):
+            tail = deck.problems[deck.current_index:]
+            return sum(1 for p in tail if p["topic_id"] == old.id and p["kind"] == "required")
+
+        self.client.get("/deck/?review=1")
+        review_deck = DailyDeck.objects.get(user=self.student, assignment__isnull=True)
+        full = practice.review_cards(2.0)
+        self.assertEqual(required(review_deck), full)
+
+        # Answer the old topic's review twice in the assignment's deck.
+        self._deck(a)
+        answered = 0
+        while answered < 2:
+            deck = DailyDeck.objects.get(user=self.student, assignment_id=a["id"])
+            if deck.problems[deck.current_index]["topic_id"] == old.id:
+                answered += 1
+            self._advance(assignment=a)
+        # Grading moved its due date on, which alone would drop it from the
+        # review deck; put it back so the rebuild has only today's answers to
+        # go on.
+        TopicReview.objects.filter(user=self.student, topic=old).update(
+            ease=2.0, interval=4, repetitions=2, due_date=timezone.localdate(),
+        )
+        DailyDeck.objects.filter(user=self.student, assignment__isnull=True).update(needs_regen=True)
+        self.client.get("/deck/?review=1")
+        review_deck.refresh_from_db()
+        self.assertEqual(required(review_deck), full - answered)
+
 
 class AssignmentResultsTests(TestCase):
     """The report: who finished their cards, band mix on the assigned topics."""
@@ -1081,6 +1273,16 @@ class AssignmentResultsTests(TestCase):
             {"band": "familiar", "start": ago(2), "end": ago(0)},
         ])
         self.assertEqual(res["timeline_range"], {"start": ago(4), "end": ago(0)})
+
+    def test_timeline_ends_on_the_teachers_today(self):
+        # The teacher's day may already be tomorrow on the server's calendar.
+        student = make_user()
+        a = self._assign_to_student(student)
+        tomorrow = timezone.localdate() + timezone.timedelta(days=1)
+        self.client.force_login(self.teacher)
+        res = self.client.get(f"/assignments/{a['id']}/results/", {"today": tomorrow.isoformat()}).json()
+        self.assertEqual(res["timeline_range"]["end"], tomorrow.isoformat())
+        self.assertEqual(res["students"][0]["timeline"][-1]["end"], tomorrow.isoformat())
 
     def test_struggled_ranks_assigned_topics_by_misses(self):
         student = make_user()

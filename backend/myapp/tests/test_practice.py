@@ -224,3 +224,15 @@ class AssignmentBudgetTests(SimpleTestCase):
         due = {1: (practice.LAPSE_REVIEW_CARDS, practice.review_urgency(1.7, 1, 0, True))}
         plan, _ = practice.plan_assignment_deck(4, 1, [2, 1], {}, due, cap=8, room=0)
         self.assertEqual(plan, {2: 4, 1: 4})
+
+    def test_sixteen_cards_is_the_smallest_assignment_with_a_review(self):
+        # Reviews take at most a quarter of N, and a review is a 4-card
+        # session: int(0.25 * 15) = 3 leaves no room for one, 16 has room for one.
+        due = {t: (practice.MIN_SESSION, practice.review_urgency(2.0, 3, t, False)) for t in (10, 11)}
+        for n, expected in ((15, {}), (16, {11: 4})):
+            with self.subTest(n=n):
+                plan, reviews = practice.plan_assignment_deck(
+                    n, 1, [1], {}, due, cap=practice.max_cards(n), room=practice.review_room(n, 0, 0),
+                )
+                self.assertEqual(reviews, expected)
+                self.assertEqual(sum(plan.values()) + sum(reviews.values()), n)

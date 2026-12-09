@@ -7,6 +7,7 @@ finishes today's share, the finished deck reports the cards still left
 The `gcd` generator the test topic uses is mocked so deck generation is
 deterministic, mirroring test_classes_assignments.py.
 """
+import datetime
 import json
 from unittest import mock
 
@@ -18,8 +19,9 @@ from .factories import make_user, make_course, make_topic
 from .test_classes_assignments import make_teacher
 
 
-@mock.patch("myapp.views.mathgenerator.gcd", return_value=("Q", "4"))
-class FinishNowTests(TestCase):
+class _AssignmentDeckTestCase(TestCase):
+    """A student in a teacher's class, with a 12-card assignment ready to assign."""
+
     def setUp(self):
         self.client = Client()
         self.teacher = make_teacher()
@@ -79,6 +81,9 @@ class FinishNowTests(TestCase):
     def _row(self):
         return StudentAssignment.objects.get(assignment_id=self.assignment["id"], student=self.student)
 
+
+@mock.patch("myapp.views.mathgenerator.gcd", return_value=("Q", "4"))
+class FinishNowTests(_AssignmentDeckTestCase):
     def test_finished_share_offers_the_rest(self, _gen):
         # 12 cards over 3 days: 4 today, 8 left.
         self._assign(days_until_due=2)
@@ -125,3 +130,54 @@ class FinishNowTests(TestCase):
         row.status = StudentAssignment.COMPLETED
         row.save(update_fields=["status"])
         self.assertEqual(self._finish_now().status_code, 400)
+
+
+@mock.patch("myapp.views.mathgenerator.gcd", return_value=("Q", "4"))
+class ClientDayTests(_AssignmentDeckTestCase):
+    """The assignment's days left are counted in the student's days, not the server's (UTC).
+
+    A student five hours behind UTC, at 3pm on July 21, with the assignment
+    due at 11:59pm their time: that's 04:59 UTC on July 22, so the server's
+    calendar puts the due date a day later than the student's.
+    """
+
+    NOW = datetime.datetime(2026, 7, 21, 20, 0, tzinfo=datetime.timezone.utc)
+    TODAY = "2026-07-21"
+    DUE = datetime.datetime(2026, 7, 22, 4, 59, tzinfo=datetime.timezone.utc)
+
+    def setUp(self):
+        patcher = mock.patch("django.utils.timezone.now", return_value=self.NOW)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        super().setUp()
+
+    def _assign_due(self, due):
+        self.client.force_login(self.teacher)
+        self.client.post(
+            f"/assignments/{self.assignment['id']}/assign/",
+            data=json.dumps({"classes": [{"class_id": self.cls["id"], "due_at": due.isoformat()}]}),
+            content_type="application/json",
+        )
+        self.client.force_login(self.student)
+
+    def _url(self, path):
+        return f"{path}?assignment={self.assignment['id']}&today={self.TODAY}"
+
+    def test_due_late_tonight_is_the_last_day(self, _gen):
+        self._assign_due(self.DUE)
+        # Every card is today's, none spread over a "tomorrow" that's past due.
+        self.assertEqual(self._deck()["total"], 12)
+        data = self._answer_all()
+        self.assertNotIn("cards_left", data)
+
+    def test_due_late_tomorrow_is_two_days(self, _gen):
+        self._assign_due(self.DUE + datetime.timedelta(days=1))
+        self.assertEqual(self._deck()["total"], 6)
+        self.assertEqual(self._answer_all()["cards_left"], 6)
+
+    def test_finish_on_is_the_clients_day(self, _gen):
+        self._assign_due(self.DUE + datetime.timedelta(days=1))
+        self._answer_all()
+        self._finish_now()
+        self.assertEqual(self._row().finish_on, datetime.date(2026, 7, 21))
+        self.assertEqual(self._deck()["total"], 12)

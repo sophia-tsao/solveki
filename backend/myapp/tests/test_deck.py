@@ -1084,3 +1084,139 @@ class PruneOrphanedTopicsTests(TestCase):
         deck = DailyDeck.objects.get(user=self.user)
         self.assertEqual([p["problem"] for p in deck.problems], ["v0", "v1"])
         self.assertEqual(deck.current_index, 1)
+
+
+class IntervalBandTests(TestCase):
+    """Proficiency bands at their boundaries (mirrors the frontend's `intervalLevel`)."""
+
+    def test_band_boundaries(self):
+        from myapp.views.deck import _interval_band
+        cases = {
+            0: "new", 1: "new", 2: "learning", 5: "learning",
+            6: "familiar", 20: "familiar", 21: "proficient",
+        }
+        self.assertEqual({i: _interval_band(i) for i in cases}, cases)
+
+
+class DaysLeftTests(TestCase):
+    """`_days_left` counts the student's days, not the server's (UTC) calendar.
+
+    The student is five hours behind UTC, at 3pm on July 21 (20:00 UTC).
+    """
+
+    NOW = datetime.datetime(2026, 7, 21, 20, 0, tzinfo=datetime.timezone.utc)
+    TODAY = datetime.date(2026, 7, 21)
+    # 11:59pm their time on July 21, already July 22 in UTC.
+    TONIGHT = datetime.datetime(2026, 7, 22, 4, 59, tzinfo=datetime.timezone.utc)
+
+    def _days_left(self, due_at=None, started_at=None, finish_on=None, now=NOW, today=TODAY):
+        from types import SimpleNamespace
+        from myapp.views.deck import _days_left
+        row = SimpleNamespace(finish_on=finish_on, started_at=started_at)
+        with mock.patch("django.utils.timezone.now", return_value=now):
+            return _days_left(row, due_at, today)
+
+    def test_due_late_tonight_is_the_last_day(self):
+        self.assertEqual(self._days_left(self.TONIGHT), 1)
+
+    def test_due_late_tomorrow_is_two_days(self):
+        self.assertEqual(self._days_left(self.TONIGHT + datetime.timedelta(days=1)), 2)
+        self.assertEqual(self._days_left(self.TONIGHT + datetime.timedelta(days=6)), 7)
+
+    def test_past_due_is_still_today(self):
+        self.assertEqual(self._days_left(self.NOW - datetime.timedelta(days=2)), 1)
+
+    def test_finishing_today_is_one_day(self):
+        self.assertEqual(self._days_left(self.TONIGHT + datetime.timedelta(days=4), finish_on=self.TODAY), 1)
+
+    def test_undated_assignment_is_due_a_week_after_it_started(self):
+        from myapp import practice
+        # At 9pm their time (02:00 UTC July 22), an hour after it reached
+        # them: the server's calendar has it starting tomorrow.
+        now = datetime.datetime(2026, 7, 22, 2, 0, tzinfo=datetime.timezone.utc)
+        started = now - datetime.timedelta(hours=1)
+        self.assertEqual(self._days_left(started_at=started, now=now), practice.DEFAULT_ASSIGNMENT_DAYS)
+        self.assertEqual(
+            self._days_left(
+                started_at=started, now=now + datetime.timedelta(days=2),
+                today=self.TODAY + datetime.timedelta(days=2),
+            ),
+            practice.DEFAULT_ASSIGNMENT_DAYS - 2,
+        )
+
+
+@mock.patch("myapp.views.mathgenerator.gcd", return_value=("$1+1=$", "$2$"))
+class ReviewDeckCapTests(TestCase):
+    """Learning cards added during the day stop at `practice.DAILY_CAP`."""
+
+    DAY = "2026-07-21"
+
+    def test_review_deck_never_grows_past_the_daily_cap(self, _gen):
+        from myapp import practice
+        user = make_user()
+        self.client.force_login(user)
+        course = make_course()
+        # Six new topics answered wrong every time would each take up to
+        # MAX_TOPIC_CARDS_PER_DAY cards: 90, past the cap of 80.
+        topics = [make_topic(course, topic_name=f"T{i}", generator_name="gcd") for i in range(6)]
+        self.assertGreater(len(topics) * practice.MAX_TOPIC_CARDS_PER_DAY, practice.DAILY_CAP)
+        for topic in topics:
+            select(user, topic)
+        Settings.objects.update_or_create(user=user, defaults={"questions_per_day": 6})
+        data = self.client.get(f"/deck/?today={self.DAY}").json()
+        for _ in range(2 * practice.DAILY_CAP):
+            self.assertLessEqual(data["total"], practice.DAILY_CAP)
+            if data.get("completed"):
+                break
+            data = self.client.post(
+                f"/deck/advance/?today={self.DAY}",
+                data=json.dumps({"outcome": "incorrect", "from_number": data["current_number"]}),
+                content_type="application/json",
+            ).json()
+        self.assertTrue(data.get("completed"))
+        # The cap, not the per-topic limit, is what stopped it.
+        self.assertEqual(data["total"], practice.DAILY_CAP)
+        self.assertEqual(len(DailyDeck.objects.get(user=user).problems), practice.DAILY_CAP)
+
+
+class DeletedTopicCardTests(TestCase):
+    """Migration 0032 deleted the matrix topics; their cards already in a deck still step past."""
+
+    DAY = "2026-07-21"
+
+    def test_card_on_a_deleted_topic_advances_ungraded(self):
+        import importlib
+        from django.apps import apps
+        user = make_user()
+        self.client.force_login(user)
+        course = make_course()
+        matrix = make_topic(course, topic_name="2x2 Determinant", generator_name="int_matrix_22_determinant")
+        system = make_topic(course, topic_name="Solve a 2x2 Linear System",
+                            generator_name="alg2_solve_system_matrix")
+        select(user, matrix)
+        select(user, system)
+        DailyDeck.objects.create(
+            user=user, date=datetime.date(2026, 7, 21), current_index=0, problems=[
+                {"problem": "det", "solution": "1", "topic_id": matrix.id, "kind": "pool"},
+                {"problem": "sys", "solution": "(1, 2)", "topic_id": system.id, "kind": "pool"},
+            ],
+        )
+
+        migration = importlib.import_module("myapp.migrations.0032_delete_matrix_topics")
+        migration.delete_matrix_topics(apps, None)
+        self.assertFalse(Topic.objects.filter(id=matrix.id).exists())
+        # Its generator name has "matrix" in it, but it's not a matrix topic.
+        self.assertTrue(Topic.objects.filter(id=system.id).exists())
+
+        data = self.client.get(f"/deck/?today={self.DAY}").json()
+        self.assertEqual((data["problem"], data["topic_name"]), ("det", None))
+        res = self.client.post(
+            f"/deck/advance/?today={self.DAY}",
+            data=json.dumps({"outcome": "incorrect", "from_number": 1}),
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual((res.json()["current_number"], res.json()["problem"]), (2, "sys"))
+        self.assertEqual(DailyDeck.objects.get(user=user).current_index, 1)
+        self.assertFalse(AnswerRecord.objects.filter(user=user).exists())
+        self.assertFalse(DailyTopicGrade.objects.filter(user=user).exists())

@@ -1,6 +1,7 @@
 import datetime
 import json
 import logging
+import math
 from collections import Counter, defaultdict
 
 from django.conf import settings as django_settings
@@ -313,17 +314,32 @@ def _outcomes_since(user, topic_ids, since):
     return out
 
 
-def _days_left(row, due_at, today):
+def _days_left(row, due_at, today, now=None):
     """Days the assignment's remaining cards are spread over, counting today (at least 1).
 
-    Just today once the student chose to finish it today (`finish_on`).
+    Just today once the student chose to finish it today (`finish_on`, a
+    client day like `today`). An assignment without a due date is due
+    `practice.DEFAULT_ASSIGNMENT_DAYS` days after it reached the student.
+
+    Days are the student's, like the deck's `today` (`_client_today`), never
+    the server's UTC calendar. `due_at` is an instant (the teacher's local
+    date and time, sent as UTC), and the server doesn't know the student's
+    time zone, only their date. So the days left are counted from now: today
+    plus each further 24 hours before `due_at`. For a deadline at the end of
+    the day (the usual case) that's exactly the student's days through the due
+    date, wherever they are (the server's calendar would put an evening
+    deadline in the Americas on the next UTC day). A deadline earlier in the
+    day than the student's clock reads now counts one day fewer.
     """
     if row.finish_on is not None and row.finish_on >= today:
         return 1
-    if due_at is not None:
-        return max(1, (timezone.localdate(due_at) - today).days + 1)
-    started = timezone.localdate(row.started_at) if row.started_at else today
-    return max(1, practice.DEFAULT_ASSIGNMENT_DAYS - (today - started).days)
+    now = now or timezone.now()
+    if due_at is None:
+        if row.started_at is None:
+            return practice.DEFAULT_ASSIGNMENT_DAYS
+        due_at = row.started_at + datetime.timedelta(days=practice.DEFAULT_ASSIGNMENT_DAYS)
+    left = (due_at - now) / datetime.timedelta(days=1)
+    return max(1, math.ceil(left))
 
 
 def _count_assignment_card(user, topic_id, today):
@@ -1286,10 +1302,24 @@ def _regenerate_deck(user, deck, today, scope):
     it back would truncate the deck down to just the answered cards and strand
     the student on an already-"finished" deck. Leaving the deck untouched lets
     the following selection rebuild the tail properly.
+
+    The current card is kept too once the student has tried it (`attempts`),
+    with its attempts and any reveal: otherwise reopening the deck (a topic
+    toggle, or "Keep practicing" on an assignment) would swap a missed or
+    revealed card for a fresh one with fresh attempts. It stands in for one
+    rebuilt card on its topic, so the day's planned work doesn't grow.
     """
     answered = deck.current_index
     kept = deck.problems[:answered]
     new_tail = _build_cards(user, today, kept, scope) if _has_topics(user, scope) else []
+    if new_tail and deck.attempts and answered < len(deck.problems):
+        current = deck.problems[answered]
+        same = next(
+            (i for i, p in enumerate(new_tail) if p.get("topic_id") == current.get("topic_id")), None
+        )
+        if same is not None:
+            del new_tail[same]
+        new_tail.insert(0, current)
     if not new_tail and len(deck.problems) > answered:
         # Nothing to rebuild from (no topics selected mid topic-swap, or the
         # day's practice is already answered). Preserve the deck rather than
@@ -1303,9 +1333,9 @@ def _regenerate_deck(user, deck, today, scope):
         return
     deck.problems = deck.problems[:answered] + new_tail
     deck.needs_regen = False
-    # The current card was replaced, so its attempts start over.
-    deck.attempts = 0
-    deck.save(update_fields=["problems", "needs_regen", "attempts"])
+    # `attempts` stays: it's 0 for an untried card that was rebuilt, and
+    # belongs to the kept card otherwise.
+    deck.save(update_fields=["problems", "needs_regen"])
     logger.info(
         "Regenerated deck tail for user %s: kept %d answered, %d new",
         user.id, answered, len(new_tail),
