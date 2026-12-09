@@ -267,6 +267,13 @@ GOOGLE_OAUTH_CLIENT_ID = os.environ.get('GOOGLE_OAUTH_CLIENT_ID', '')
 # The E2E run sets ENABLE_TEST_LOGIN=1 in the environment.
 ENABLE_TEST_LOGIN = os.environ.get('ENABLE_TEST_LOGIN', '') == '1'
 
+# Shared secret for auth/perf-login/, which signs in the one performance-check
+# account (PERF_LOGIN_USERNAME) for the staging performance check. Set only on
+# the staging service (from Secret Manager); unset, the endpoint 404s, as it
+# does in production.
+PERF_LOGIN_TOKEN = os.environ.get('PERF_LOGIN_TOKEN', '')
+PERF_LOGIN_USERNAME = 'seed_perf_stu'
+
 # Student privacy (see "Student privacy" in DESIGN.md and myapp/privacy.py).
 #
 # IDENTITY_PEPPER keys the hashes that replace raw Google IDs and emails. In

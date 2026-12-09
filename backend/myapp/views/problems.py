@@ -5,12 +5,38 @@ import re
 logger = logging.getLogger(__name__)
 
 # NOTE: ``mathgenerator`` and the local ``..generators`` package are imported
-# lazily inside the functions below, not at module top level. Importing them
-# costs ~1s+, and — inflated by Cloud Run's throttled single vCPU during a cold
-# start — that import is the single largest slice of cold-start latency. Only
-# problem generation needs them; the URLconf load that every request (including
-# the trivial /auth/me/) pays for does not. Deferring the import moves that cost
-# off the cold-start path and onto the first /deck/ request.
+# inside the functions below, not at module top level, so that importing this
+# module (and the URLconf) stays cheap for tests and management commands. In
+# the server they're loaded at startup instead: config/wsgi.py calls
+# `warm_generators`, inside Cloud Run's startup CPU boost and before the
+# instance takes traffic. Leaving the import to the first /deck/ request made
+# that request take ~17 s on a fresh instance (2026-12-03 and 2026-12-08);
+# test_perf_budgets.ColdStartBudgetTests guards against that coming back.
+
+
+def warm_generators():
+    """Import the generators and make one problem from each local generator.
+
+    Run once at server startup (config/wsgi.py) so the first student's deck
+    doesn't pay for the imports, or for anything a generator loads lazily on
+    its first call. Needs no database. A generator that raises is skipped: it
+    fails the same way later, where `_make_problem_for_topic` handles it.
+    Returns how many generators ran.
+    """
+    from types import SimpleNamespace
+
+    import mathgenerator  # noqa: F401
+    from ..generators import LOCAL_GENERATORS
+
+    ran = 0
+    for name in LOCAL_GENERATORS:
+        try:
+            _make_problem_for_topic(SimpleNamespace(generator_name=name, id=None))
+            ran += 1
+        except Exception:  # noqa: BLE001 - warm-up must never stop the server
+            logger.warning("Warm-up: generator %s raised", name, exc_info=True)
+    return ran
+
 
 # Matches an *over-precise* decimal (4+ fractional digits) anywhere in a string,
 # e.g. the ``523.5987755982989`` inside ``"523.5987755982989 m^3"``. Decimals
