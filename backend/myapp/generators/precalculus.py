@@ -1185,6 +1185,7 @@ def _format_quadratic_trig(a, b, c, func):
 
 
 @register
+@with_variants
 def pc_trig_quadratic():
     r"""Quadratic-Form Trigonometric Equation (u-substitution)
 

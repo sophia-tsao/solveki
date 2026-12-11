@@ -3,7 +3,11 @@ import random
 from django.test import SimpleTestCase
 
 from myapp.generators import LOCAL_GENERATORS
-from myapp.generators._variants import CLASSIC, iter_variants, with_variants
+from myapp.generators._variants import (
+    AP, AP_SHARE, CLASSIC, CLASSIC_SHARE, OTHER_SHARE, _draw_weights, iter_variants, with_variants,
+)
+from myapp.management.commands.seed_courses import CURRICULUM
+from myapp.management.commands.seed_topics import TOPICS
 
 
 def _make():
@@ -81,3 +85,85 @@ class RegisteredVariantsTests(SimpleTestCase):
                     self.assertGreater(weight, 0)
                     if variant != CLASSIC:
                         self.assertNotIn(id(fn), registered)
+
+
+def _make_ap(n_other):
+    """A throwaway dispatcher with one AP-style variant and `n_other` others."""
+    @with_variants
+    def gen():
+        return "classic", "1", []
+
+    @gen.ap_variant("ap_style")
+    def _ap():
+        return "ap", "1", []
+
+    for i in range(n_other):
+        gen.variant(f"other{i}")(lambda i=i: (f"other{i}", "1", []))
+    return gen
+
+
+class APTierTests(SimpleTestCase):
+    def shares(self, gen):
+        weights = _draw_weights(gen.variants, gen.tiers)
+        total = sum(weights)
+        return dict(zip(gen.variants, (w / total for w in weights)))
+
+    def test_no_ap_variant_keeps_classic_weight_two(self):
+        gen = _make()
+        self.assertEqual(_draw_weights(gen.variants, gen.tiers), [2, 1])
+
+    def test_fixed_shares_with_other_variants(self):
+        for n_other in (1, 3):
+            with self.subTest(n_other=n_other):
+                shares = self.shares(_make_ap(n_other))
+                self.assertAlmostEqual(shares["ap_style"], AP_SHARE)
+                self.assertAlmostEqual(shares[CLASSIC], CLASSIC_SHARE)
+                for i in range(n_other):
+                    self.assertAlmostEqual(shares[f"other{i}"], OTHER_SHARE / n_other)
+
+    def test_shares_renormalise_without_other_variants(self):
+        shares = self.shares(_make_ap(0))
+        self.assertAlmostEqual(shares["ap_style"], 0.625)
+        self.assertAlmostEqual(shares[CLASSIC], 0.375)
+
+    def test_ap_share_splits_across_ap_variants(self):
+        gen = _make_ap(2)
+        gen.ap_variant("ap_second")(lambda: ("ap2", "1", []))
+        shares = self.shares(gen)
+        self.assertAlmostEqual(shares["ap_style"], AP_SHARE / 2)
+        self.assertAlmostEqual(shares["ap_second"], AP_SHARE / 2)
+
+    def test_ap_names_are_checked(self):
+        gen = _make_ap(1)
+        with self.assertRaises(ValueError):
+            gen.ap_variant("table")
+        with self.assertRaises(ValueError):
+            gen.ap_variant("ap_style")
+        with self.assertRaises(ValueError):
+            gen.variant("ap_sneaky")
+
+    def test_served_frequency_order(self):
+        gen = _make_ap(4)
+        random.seed(0)
+        counts = {}
+        for _ in range(10000):
+            problem = gen()[0]
+            counts[problem] = counts.get(problem, 0) + 1
+        others = [counts.get(f"other{i}", 0) for i in range(4)]
+        self.assertGreater(counts["ap"], counts["classic"])
+        self.assertGreater(counts["classic"], max(others))
+        self.assertGreater(counts["ap"], sum(others))
+
+
+class APCoverageTests(SimpleTestCase):
+    def test_every_ap_course_topic_has_an_ap_style_variant(self):
+        generator_of = dict(TOPICS)
+        courses = {name: topics for name, _grade, topics in CURRICULUM}
+        missing = []
+        for course in ("Pre-Calculus", "AP Calculus"):
+            for topic in courses[course]:
+                gen = LOCAL_GENERATORS.get(generator_of.get(topic))
+                tiers = getattr(gen, "tiers", {})
+                if AP not in tiers.values():
+                    missing.append(f"{course}: {topic} ({generator_of.get(topic)})")
+        self.assertEqual(missing, [], "Topics without an AP-style variant:\n" + "\n".join(missing))

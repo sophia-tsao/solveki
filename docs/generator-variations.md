@@ -4,6 +4,13 @@ This is a proposal for extra question variations for every seeded Solveki topic.
 
 **How variations are served.** A variation is served inside its topic's existing generator, which picks a variant at random. The current question is kept as the `classic` variant. No new topics are added, so spaced-repetition grading stays per concept. The mechanics are in `backend/myapp/generators/_variants.py`.
 
+**AP-style variants come first.** Every Pre-Calculus and AP Calculus topic also has at least one AP-exam-style variant, registered with `@gen.ap_variant("ap_...")`. When a topic has any, it serves:
+- AP-style variants 50% of the time, split evenly between them;
+- `classic` 30% of the time;
+- all other variants 20% of the time, split evenly.
+
+If a topic has no other variants, that renormalises to 62.5% AP-style and 37.5% classic. Topics without an AP variant keep the older rule: `classic` has weight 2 and every other variant weight 1. `test_variants.APCoverageTests` fails if a Pre-Calculus or AP Calculus topic lacks an AP-style variant. See [AP-style variants](#ap-style-variants) below.
+
 **Status.** A ★ marks the variant to build first for its topic. All six phases have been built, with ★ variants first and a math test for each variant. About 640 variants live in the `*_variants.py` modules, one module per subject area. Not every non-★ idea below is built. In particular, many non-★ AP Precalculus and Calculus items are still open, and some catalogue items were left out because they would have needed a second topic's skill or a non-typeable answer. To see what a topic serves, run `python manage.py preview_steps <generator> --all-variants`.
 
 ## Hard constraints every variation must satisfy
@@ -1254,4 +1261,18 @@ Topic-specific:
 - Approximate $e^{0.1}$ with a degree-2 polynomial → 3dp
 
 ---
+
+## AP-style variants
+
+AP-style variants ask a topic's concept the way the AP Precalculus and AP Calculus exams do. They live in the `ap_style_*.py` modules, with one math-test module each. The formats they imitate come from the released free-response questions (AP Central, 2023–2026) and the CED's sample multiple-choice items:
+
+- **"Selected values" tables**: f, f′, g, g′ at a few inputs, or unequally spaced times with units.
+- **Graphs described in words**: "the graph of f′ is piecewise linear with vertices …".
+- **Contexts with units and a stated domain**: "for 0 ≤ t ≤ 12, where t is measured in hours".
+- **Calculator-active answers**, correct to three decimal places.
+- **Abstract-function items**: "∫₀⁴ f(u) du = 10; find ∫₀² x f(x²) dx".
+- **The four Precalculus free-response types**: function concepts, non-periodic modeling, periodic modeling and symbolic manipulation.
+- **Increasing/decreasing and concave up/down judgments**, answered with a dropdown.
+
+The hard constraints above still apply. To see a topic's AP-style question, run `python manage.py preview_steps <generator> --variant ap_<name>`. To see all of its variants, use `--all-variants`.
 

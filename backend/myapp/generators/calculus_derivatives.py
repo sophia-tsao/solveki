@@ -649,6 +649,7 @@ def _power_display(a, e):
 
 
 @register
+@with_variants
 @_short()
 def calc_power_rule_rational_exponent():
     r"""Power Rule with Negative and Fractional Exponents

@@ -448,7 +448,7 @@ class PiecewiseQuadraticPiece(_Base):
 # --------------------------- 6. power rule ---------------------------
 
 class PowerRuleRational(_Base):
-    name, variant = "calc_power_rule_rational_exponent", None
+    name, variant = "calc_power_rule_rational_exponent", "classic"
 
     def test(self):
         for problem, solution in self.samples():

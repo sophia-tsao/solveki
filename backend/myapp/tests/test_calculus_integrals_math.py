@@ -74,7 +74,8 @@ class _Base(SimpleTestCase):
         random.seed(0)
         gen = LOCAL_GENERATORS[self.name]
         for _ in range(self.count):
-            problem, solution, _steps, accepted = gen(variant=self.variant)
+            # variant None = the classic question (AP-style variants have their own tests).
+            problem, solution, _steps, accepted = gen(variant=self.variant or "classic")
             yield problem, solution.strip(), accepted
 
     def search(self, pattern, text):

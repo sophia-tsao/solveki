@@ -1773,9 +1773,12 @@ module must be added there, or its generators never register.
 `@with_variants` turns a generator into a dispatcher whose original body is
 the `classic` variant, and `@gen.variant("name")` attaches more. Each variant
 is a private, unregistered function with the same contract. The dispatcher
-picks one at random (classic stays the most common), still takes no required
-arguments, and accepts `variant="name"` to force one, for tests and
-`preview_steps`. [docs/generator-variations.md](docs/generator-variations.md)
+picks one at random, still takes no required arguments, and accepts
+`variant="name"` to force one, for tests and `preview_steps`. Every
+Pre-Calculus and AP Calculus topic also has AP-exam-style variants, added with
+`@gen.ap_variant("ap_...")` in the `ap_style_*.py` modules. Where a topic has
+them, AP-style variants are served 50% of the time, classic 30% and the rest
+20%. Everywhere else classic has weight 2 and every other variant weight 1. [docs/generator-variations.md](docs/generator-variations.md)
 lists what each topic's variants should ask.
 
 ### An example generator (`generators/algebra.py`)

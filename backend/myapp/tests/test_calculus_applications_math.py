@@ -667,6 +667,6 @@ class NoCoefficientGlitches(SimpleTestCase):
             for variant in gen.variants:
                 random.seed(0)
                 for _ in range(300):
-                    problem, _sol, steps, _alts = gen(variant=variant)
+                    problem, _sol, steps = gen(variant=variant)[:3]
                     for text in [problem, *(s["text"] for s in steps), *(s["math"] or "" for s in steps)]:
                         self.assertIsNone(_GLITCH.search(text), f"{name}[{variant}]: {text}")

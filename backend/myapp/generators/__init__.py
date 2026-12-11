@@ -100,4 +100,15 @@ from . import (  # noqa: F401,E402
     calculus_bc,
 )
 
+# AP-exam-style variants for every Pre-Calculus and AP Calculus topic. Imported
+# last so every dispatcher they attach to exists. They're served most often
+# (see _variants.AP_SHARE).
+from . import (  # noqa: F401,E402
+    ap_style_precalc_trig,
+    ap_style_precalc_functions,
+    ap_style_calc_ab,
+    ap_style_calc_limits_apps,
+    ap_style_calc_integrals,
+)
+
 __all__ = ["LOCAL_GENERATORS", "register"]
