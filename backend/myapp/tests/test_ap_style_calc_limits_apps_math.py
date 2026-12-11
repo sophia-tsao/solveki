@@ -509,22 +509,74 @@ class RectangleUnderParabola(_Base):
             self.close(solution, best, problem, 1e-3)
 
 
-class ImplicitGivenDerivative(_Base):
-    name, variant = "calc_implicit_curve_behavior", "ap_given_derivative_tangent_line"
+def _curve(case, problem):
+    """(F, K, dy/dx) of an "It can be shown that dy/dx = ..." curve: F(x, y) = K and the stated derivative."""
+    lhs, K = case.search(r"defined by the equation \$(.*?) = (-?\d+)\$", problem).groups()
+    stated = case.search(r"\\frac\{dy\}\{dx\} = (.*?)\$", problem)[1]
+    F, dydx = fn(lhs, "x", "y"), fn(stated, "x", "y")
+    # The stated derivative must be -F_x / F_y (checked at a few points off the singular set).
+    for x, y in ((0.37, 1.21), (-1.13, 0.58), (2.07, -0.91)):
+        Fx = deriv(lambda u: F(u, y), x, 1e-5)
+        Fy = deriv(lambda v: F(x, v), y, 1e-5)
+        if abs(Fy) > 1e-3:
+            case.assertAlmostEqual(dydx(x, y), -Fx / Fy, delta=1e-5 * max(1, abs(Fx / Fy)), msg=problem)
+    return F, int(K), dydx
+
+
+class TangentLineCheck(_Base):
+    name, variant = "calc_implicit_curve_behavior", "ap_tangent_line_check"
+
+    def test(self):
+        seen = set()
+        for problem, solution in self.samples():
+            F, K, _ = _curve(self, problem)
+            if "horizontal line" in problem:
+                k = int(self.search(r"horizontal line \$y = (-?\d+)\$", problem)[1])
+                # F(x, k) - K is a quadratic in x: recover its coefficients and solve.
+                g = lambda x: F(x, k) - K  # noqa: E731
+                c0 = g(0)
+                a2 = (g(1) + g(-1)) / 2 - c0
+                a1 = (g(1) - g(-1)) / 2
+                self.assertNotEqual(a2, 0, problem)
+                disc = a1 * a1 - 4 * a2 * c0
+                roots = [] if disc < -1e-9 else [(-a1 + sg * math.sqrt(max(disc, 0))) / (2 * a2) for sg in (1, -1)]
+                tangent = False
+                for x in roots:
+                    Fx = deriv(lambda u: F(u, k), x, 1e-5)
+                    Fy = deriv(lambda v: F(x, v), k, 1e-5)
+                    tangent |= abs(Fx) < 1e-4 and abs(Fy) > 1e-3
+                want = "yes" if tangent else "no"
+                kind = "h"
+            else:
+                a = int(self.search(r"at the point \$\((\d+), 0\)\$", problem)[1])
+                self.assertAlmostEqual(F(a, 0), K, delta=1e-9, msg=problem)
+                Fx = deriv(lambda u: F(u, 0), a, 1e-5)
+                Fy = deriv(lambda v: F(a, v), 0, 1e-5)
+                self.assertGreater(abs(Fx), 1e-3, problem)
+                want = "yes" if abs(Fy) < 1e-6 else "no"
+                kind = "v"
+            self.assertEqual(solution, want, problem)
+            seen.add((kind, want))
+        self.assertEqual(len(seen), 4, seen)
+
+
+class ImplicitTangentEstimate(_Base):
+    name, variant = "calc_linear_approximation", "ap_implicit_tangent_estimate"
 
     def test(self):
         for problem, solution in self.samples():
-            lhs, K = self.search(r"curve given by \$(.*?) = (-?\d+)\$", problem).groups()
-            x0, y0 = map(int, self.search(r"the point \$\((-?\d+), (-?\d+)\)\$", problem).groups())
-            F = fn(lhs, "x", "y")
-            self.assertAlmostEqual(F(x0, y0), int(K), delta=1e-9, msg=problem)
-            Fx = deriv(lambda x: F(x, y0), x0, 1e-5)
-            Fy = deriv(lambda y: F(x0, y), y0, 1e-5)
-            m = -Fx / Fy
-            b = y0 - m * x0
-            line = fn(solution.split("=", 1)[1], "x")
-            self.assertAlmostEqual(line(0), b, delta=1e-6, msg=problem)
-            self.assertAlmostEqual(line(1) - line(0), m, delta=1e-6, msg=problem)
+            F, K, _ = _curve(self, problem)
+            x0, y0 = map(int, self.search(r"near \$\((-?\d+), (-?\d+)\)\$", problem).groups())
+            x1 = Fraction(self.search(r"\$x\$-coordinate \$" + NUM + r"\$", problem)[1])
+            self.assertAlmostEqual(F(x0, y0), K, delta=1e-9, msg=problem)
+            Fx = deriv(lambda u: F(u, y0), x0, 1e-5)
+            Fy = deriv(lambda v: F(x0, v), y0, 1e-5)
+            want = y0 - Fx / Fy * float(x1 - x0)
+            self.close(solution, want, problem, 1e-6)
+            # A point of the curve with that x-coordinate really is near the estimate.
+            ys = [want - 0.6 + 1.2 * i / 300 for i in range(301)]
+            vals = [F(float(x1), y) - K for y in ys]
+            self.assertTrue(any(v * w <= 0 for v, w in zip(vals, vals[1:])), problem)
 
 
 # ------------------------------ word answers are dropdowns ------------------------------
@@ -537,6 +589,7 @@ class WordAnswerDropdownTests(SimpleTestCase):
         ("calc_differentiability", "ap_from_one_sided_facts",
          ("differentiable", "continuous but not differentiable", "not continuous")),
         ("calc_second_derivative_test", "ap_from_table", ("relative minimum", "relative maximum", "inconclusive")),
+        ("calc_implicit_curve_behavior", "ap_tangent_line_check", ("yes", "no")),
     ]
 
     def test_cards_are_dropdowns(self):

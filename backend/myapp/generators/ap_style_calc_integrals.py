@@ -1092,3 +1092,258 @@ def _ap_taylor_error():
            rf"\left|a_{{{k + 1}}}\right| = \frac{{{shown_x}^{{{k + 1}}}}}{{({k + 1 + d}){sq}{shown_b}}} = {_ftex(bound)}")
     s.answer(solution)
     return problem, solution, s.done()
+
+
+# ===================== Volume: rectangle cross sections (AB FRQ style) =====================
+
+_HEIGHTS = [(Fraction(1, 2), "half its base"), (Fraction(2), "twice its base"), (Fraction(3), "three times its base"),
+            (Fraction(1, 3), "one third of its base")]
+
+
+def _rectangle_region():
+    """The region's description, the bounds and the base length f(x) - g(x) as a poly dict (positive inside)."""
+    kind = random.choice(["axis", "axis_line", "two"])
+    if kind == "axis_line":
+        # An upward parabola through (r1, 0) and (r2, 0), right of r2 up to the line x = b.
+        c, r1 = random.randint(1, 2), random.randint(-2, 1)
+        r2 = r1 + random.randint(1, 3)
+        r2 = max(r2, 1)
+        b = r2 + random.randint(1, 3)
+        base = _poly_mul({1: c, 0: -c * r1}, {1: 1, 0: -r2})
+        text = (f"the graph of $f(x) = {_poly_tex(base)}$ and the $x$-axis, from $x = {r2}$ to $x = {b}$")
+        return text, r2, b, base, f"On $[{r2}, {b}]$ the graph of $f$ is above the $x$-axis"
+    r1 = random.randint(0, 2)
+    r2 = r1 + random.randint(2, 4)
+    c = random.randint(1, 2)
+    gap = _poly_mul({1: c, 0: -c * r1}, {1: -1, 0: r2})  # c(x - r1)(r2 - x), positive between the roots
+    factored = f"{'' if c == 1 else c}{_factor_x(r1)}({r2} - x)"
+    if kind == "axis":
+        text = f"the graph of $f(x) = {_poly_tex(gap)}$ and the $x$-axis"
+        return text, r1, r2, gap, (f"$f(x) = {factored}$ is $0$ at $x = {r1}$ and $x = {r2}$ and positive "
+                                   "between them")
+    g = {1: random.randint(-3, 3), 0: random.randint(-4, 4)}
+    if random.random() < 0.5:
+        g[2] = _nonzero(-1, 1)
+    if not any(g.get(e) for e in (1, 2)):
+        g[1] = _nonzero(-3, 3)
+    f = _poly_add(gap, g)
+    text = f"the graphs of $f(x) = {_poly_tex(f)}$ and $g(x) = {_poly_tex(g)}$"
+    return text, r1, r2, gap, (f"$f(x) - g(x) = {_poly_tex(gap)} = {factored}$ is $0$ "
+                               f"at $x = {r1}$ and $x = {r2}$ and positive between them")
+
+
+def _factor_x(r):
+    """``x`` or ``(x - r)``, for a factored product."""
+    return "x" if r == 0 else f"({_shift('x', r)})"
+
+
+@calc.calc_volume_revolution.ap_variant("ap_rectangle_cross_sections")
+def _ap_rectangle_cross_sections():
+    """Rectangle cross sections over R: height k times the base, or height x; V = integral of base times height."""
+    for _ in range(100):
+        text, a, b, base, why = _rectangle_region()
+        by_x = a >= 0 and random.random() < 0.35
+        if by_x:
+            k, height_text = None, "height $x$ and base in region $R$"
+            area = _poly_mul(base, {1: 1})
+        else:
+            k, words = random.choice(_HEIGHTS)
+            height_text = f"height equal to {words} in region $R$"
+            area = {e: k * v for e, v in _poly_mul(base, base).items()}
+        volume = _definite(area, a, b)
+        if 0 < volume and volume.denominator <= 60 and volume.numerator <= 9999:
+            break
+    problem = (
+        f"Let $R$ be the region bounded by {text}. Region $R$ is the base of a solid. For this solid, at each $x$ "
+        f"the cross section perpendicular to the $x$-axis is a rectangle with {height_text}. Find the volume of "
+        f"the solid. {_FRACTION}"
+    )
+    solution = frac_from(volume)
+    s = Steps()
+    s.step(f"Find the base of the cross section at $x$: {why}, so the base is the vertical segment of length:",
+           rf"b(x) = {_poly_tex(base)}, \quad {a} \le x \le {b}")
+    if by_x:
+        s.step("The rectangle's area is its base times its height $x$.",
+               rf"A(x) = x\,b(x) = {_poly_tex(area)}")
+    else:
+        s.step(f"The height is ${_ftex(k)}$ times the base, so the rectangle's area is ${_ftex(k)}$ times the base "
+               "squared.", rf"A(x) = {_ftex(k)}\,b(x)^2 = {_poly_tex(area)}")
+    s.step("The volume is the integral of the cross-sectional area; integrate with the power rule.",
+           rf"V = \int_{{{a}}}^{{{b}}} A(x)\,dx = \left[{_poly_tex(_integrate(area))}\right]_{{{a}}}^{{{b}}} "
+           rf"= {_ftex(volume)}")
+    s.answer(solution)
+    return problem, solution, s.done()
+
+
+# ===================== Particle motion: moving in opposite directions =====================
+
+def _sign_word(v):
+    return "positive" if v > 0 else "negative"
+
+
+def _vj_model(T, avoid):
+    """v_J(t) in factored LaTeX, its real zeros in (0, T), and a callable."""
+    c = random.choice([1, 1, -1, 2, -2])
+    choices = [r for r in range(1, T) if r not in avoid]
+    if random.random() < 0.6 and len(choices) >= 2:
+        r, q = sorted(random.sample(choices, 2))
+        body = f"(t - {r})(t - {q})"
+        zeros, extra = [r, q], None
+
+        def fv(t):
+            return c * (t - r) * (t - q)
+    else:
+        r, m = random.choice(choices), random.randint(1, 4)
+        body = f"(t - {r})(t^{{2}} + {m})"
+        zeros, extra = [r], f"t^{{2}} + {m}"
+
+        def fv(t):
+            return c * (t - r) * (t * t + m)
+    return _coef(c, body), zeros, extra, fv
+
+
+@calc.calc_particle_motion.ap_variant("ap_opposite_directions")
+def _ap_opposite_directions():
+    """Particle H has position x_H(t), particle J velocity v_J(t); when do they move in opposite directions?"""
+    for _ in range(200):
+        T = random.randint(5, 8)
+        a = random.choice([1, -1, 2, -2])
+        if random.random() < 0.7:
+            p, q = sorted(random.sample(range(1, T), 2))
+            if (a * (p + q)) % 2:
+                continue
+            x_h = {3: a, 2: Fraction(-3 * a * (p + q), 2), 1: 3 * a * p * q, 0: random.randint(-5, 5)}
+            h_zeros = [p, q]
+            v_h_factored = _coef(3 * a, f"(t - {p})(t - {q})")
+        else:
+            p = random.randint(1, T - 1)
+            x_h = {2: a, 1: -2 * a * p, 0: random.randint(-5, 5)}
+            h_zeros = [p]
+            v_h_factored = _coef(2 * a, f"(t - {p})")
+        v_h = {e - 1: c * e for e, c in x_h.items() if e}
+        vj_tex, j_zeros, extra, fv = _vj_model(T, h_zeros)
+        cuts = sorted(set([0, T] + h_zeros + j_zeros))
+        spans = list(zip(cuts, cuts[1:]))
+        signs = []
+        for lo, hi in spans:
+            mid = Fraction(lo + hi, 2)
+            signs.append((_poly_eval(v_h, mid) > 0, fv(mid) > 0))
+        pieces = [span for span, (sh, sj) in zip(spans, signs) if sh != sj]
+        if pieces and len(pieces) < len(spans):
+            break
+    merged = []
+    for lo, hi in pieces:
+        if merged and merged[-1][1] == lo:
+            merged[-1] = (merged[-1][0], hi)
+        else:
+            merged.append((lo, hi))
+    forms = accept.union(merged, var="t")
+    problem = (
+        f"Two particles, $H$ and $J$, are moving along the $x$-axis. For $0 \\le t \\le {T}$, the position of "
+        f"particle $H$ at time $t$ is given by $x_H(t) = {_poly_tex(x_h, 't')}$ and the velocity of particle $J$ at "
+        f"time $t$ is given by $v_J(t) = {vj_tex}$. During what open intervals of time $t$, for $0 < t < {T}$, are "
+        f"particles $H$ and $J$ moving in opposite directions? {_UNION}"
+    )
+    zeros_h = ", ".join(map(str, h_zeros))
+    zeros_j = ", ".join(map(str, j_zeros))
+    s = Steps()
+    s.step("The velocity of $H$ is the derivative of its position. Factor it to find where it is $0$.",
+           rf"v_H(t) = x_H'(t) = {_poly_tex(v_h, 't')} = {v_h_factored} = 0 \Rightarrow t = {zeros_h}")
+    s.step(f"The velocity of $J$ is $0$ at $t = {zeros_j}$"
+           + (f" (the factor ${extra}$ is always positive)." if extra else "."))
+    s.step("Two particles move in opposite directions when their velocities have opposite signs. Check the sign of "
+           "each velocity between consecutive zeros.",
+           r",\quad ".join(rf"({lo}, {hi}): v_H\ {'>' if sh else '<'}\ 0,\ v_J\ {'>' if sj else '<'}\ 0"
+                           for (lo, hi), (sh, sj) in zip(spans, signs)))
+    s.step("The signs differ on " + " and ".join(f"$({lo}, {hi})$" for lo, hi in merged) + ".")
+    s.answer(forms[0])
+    return problem, forms[0], s.done(), forms[1:]
+
+
+# ===================== FTC: points of inflection of g from the graph of f =====================
+
+@ci.calc_ftc_derivative.ap_variant("ap_inflection_from_graph")
+def _ap_inflection_from_graph():
+    """g = integral of f; g'' = f' changes sign where the graph of f turns from rising to falling or back."""
+    for _ in range(200):
+        pts = _segments(lo_x=(-4, 0), gaps=(1, 3), count=(4, 6), ys=(-4, 5))
+        slopes = [Fraction(y1 - y0, x1 - x0) for (x0, y0), (x1, y1) in zip(pts, pts[1:])]
+        turns = [pts[i + 1][0] for i in range(len(slopes) - 1) if (slopes[i] > 0) != (slopes[i + 1] > 0)]
+        same = [pts[i + 1][0] for i in range(len(slopes) - 1) if (slopes[i] > 0) == (slopes[i + 1] > 0)]
+        # Keep a vertex where the slope changes but not its sign, so "every corner" is a wrong answer.
+        if turns and (same or random.random() < 0.3):
+            break
+    L, R = pts[0][0], pts[-1][0]
+    start = random.choice([p[0] for p in pts])
+    forms = accept.values(turns, var="x")
+    problem = (
+        f"The continuous function $f$ is defined on the closed interval $[{L}, {R}]$. The graph of $f$ is piecewise "
+        f"linear, consisting of line segments joining the points {_points(pts)}. Let $g$ be the function defined by "
+        f"$g(x) = \\int_{{{start}}}^{{x}} f(t)\\,dt$. Find all values of $x$ in the open interval ${L} < x < {R}$ at "
+        "which the graph of $g$ has a point of inflection. If there is more than one, separate the values with "
+        "commas."
+    )
+    s = Steps()
+    s.step("By the Fundamental Theorem of Calculus, $g'(x) = f(x)$, so $g''(x) = f'(x)$. The graph of $g$ has a "
+           "point of inflection where $g''$ changes sign, that is, where $f$ changes from increasing to decreasing "
+           "or from decreasing to increasing.")
+    s.step("Find the slope of each segment of the graph of $f$.",
+           r",\quad ".join(rf"[{x0}, {x1}]: {_ftex(m)}" for ((x0, _), (x1, _)), m in zip(zip(pts, pts[1:]), slopes)))
+    s.step("The slope changes sign at " + ", ".join(f"$x = {x}$" for x in turns)
+           + (". At " + ", ".join(f"$x = {x}$" for x in same) + " the slope changes but keeps its sign, so $g''$ "
+              "does not change sign there." if same else "."))
+    s.answer(forms[0])
+    return problem, forms[0], s.done(), forms[1:]
+
+
+# ===================== Average value of a model (calculator active) =====================
+
+_MODEL_CONTEXTS = [
+    ("the rate at which water flows into a storage tank", "gallons per hour", "hours"),
+    ("the area of a forest covered by a fungus", "acres", "weeks"),
+    ("the rate at which visitors arrive at a museum", "people per hour", "hours"),
+    ("the temperature of a greenhouse", "degrees Fahrenheit", "hours"),
+    ("the rate at which a factory produces fabric", "square meters per hour", "hours"),
+]
+
+
+def _model():
+    """(LaTeX of W(t), callable, uses trig/arctan) for a model with no elementary antiderivative to hunt for."""
+    kind = random.choice(["sin_square", "arctan", "rational_trig", "gauss"])
+    if kind == "sin_square":
+        A, B, c = random.randint(20, 60), random.randint(5, 15), random.choice([10, 12, 15, 20, 25])
+        return (rf"{A} + {B}\sin\left(\frac{{t^{{2}}}}{{{c}}}\right)", lambda t: A + B * math.sin(t * t / c), True)
+    if kind == "arctan":
+        A, k = Fraction(random.randint(30, 90), 10), Fraction(random.randint(1, 5), 10)
+        return (rf"{num(A)}\arctan({num(k)}t)", lambda t: float(A) * math.atan(float(k) * t), True)
+    if kind == "rational_trig":
+        A, c, B, E = random.randint(10, 40), random.randint(1, 9), random.randint(2, 6), random.randint(10, 30)
+        return (rf"\frac{{{A}t}}{{t^{{2}} + {c}}} + {B}\cos\left(\frac{{t}}{{2}}\right) + {E}",
+                lambda t: A * t / (t * t + c) + B * math.cos(t / 2) + E, True)
+    A, B, k = random.randint(10, 40), random.randint(5, 30), Fraction(random.randint(1, 4), 10)
+    return (rf"{A} + {B}e^{{-{num(k)}t^{{2}}}}", lambda t: A + B * math.exp(-float(k) * t * t), False)
+
+
+@calc.calc_average_value.ap_variant("ap_model_average")
+def _ap_model_average():
+    """Calculator-active: the average value of a model over [0, T] is (1/T) times its integral."""
+    tex, W, radians = _model()
+    what, unit, per = random.choice(_MODEL_CONTEXTS)
+    T = random.randint(3, 10)
+    integral = _simpson(W, 0, T, 4000)
+    avg = integral / T
+    note = " (Your calculator should be in radian mode.)" if radians else ""
+    problem = (
+        f"The function $W$ defined by $W(t) = {tex}$ models {what}, in {unit}, where $t$ is measured in {per} for "
+        f"$0 \\le t \\le {T}$.{note} Find the average value of $W(t)$ over the time interval $0 \\le t \\le {T}$. "
+        f"{_ROUND}"
+    )
+    solution = num(avg)
+    s = Steps()
+    s.formula("The average value of $W$ on $[a, b]$", r"W_{\text{avg}} = \frac{1}{b - a}\int_a^b W(t)\,dt")
+    s.step("Evaluate the definite integral on a calculator" + (", in radian mode." if radians else "."),
+           rf"\int_0^{{{T}}} W(t)\,dt \approx {integral:.4f}")
+    s.step(f"Divide by the length of the interval, ${T}$.",
+           rf"W_{{\text{{avg}}}} = \frac{{1}}{{{T}}}\int_0^{{{T}}} W(t)\,dt \approx {solution}")
+    s.answer(solution, lead=_ROUNDED)
+    return problem, solution, s.done(), [f"{solution} {unit}"]

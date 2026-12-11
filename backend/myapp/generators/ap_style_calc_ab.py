@@ -16,6 +16,7 @@ from . import calculus as calc, lib_algebra_extra_gen, lib_angles_gen, lib_seqst
 from ._angles import pi_tex
 from ._format import frac_from, num
 from ._steps import Steps, paren, tex_frac
+from .ap_style_calc_limits_apps import _MONOMIALS, _partials, _xy_eval, _xy_tex
 from .calculus import _coef, _divide, _ftex, _join, _lin_factor, _poly_deriv, _poly_eval, _poly_tex, _xpow
 
 _FRACTION_HINT = "Express your answer as a fraction in the form a/b, or an integer."
@@ -878,4 +879,61 @@ def _ap_mvt_exponential_model():
            rf"{num(B * k)}e^{{{num(k)}c}} = \frac{{{B}\left({e_at(b)} - {e_at(a)}\right)}}{{{b - a}}} \Rightarrow "
            rf"c = \frac{{1}}{{{num(k)}}}\ln\left(\frac{{{e_at(b)} - {e_at(a)}}}{{{num(k)}({b - a})}}\right) \approx {solution}")
     s.answer(solution, lead=_ROUNDED)
+    return problem, solution, s.done()
+
+
+def _implicit_rates_curve():
+    """A polynomial curve F(x, y) = K with a mixed term, a point on it, and F_x, F_y nonzero there."""
+    for _ in range(300):
+        picks = random.sample(_MONOMIALS[:7], random.choice([2, 3]))
+        if not any(i and j for i, j in picks) or not any(i for i, _ in picks) or not any(j for _, j in picks):
+            continue
+        poly = {ij: _nonzero(-3, 3) if len(picks) == 3 else random.randint(1, 3) for ij in picks}
+        x0, y0 = random.randint(1, 4), random.choice([1, 1, 2, 2, 3, -1, -2])
+        fx, fy = _partials(poly)
+        a, b = _xy_eval(fx, x0, y0), _xy_eval(fy, x0, y0)
+        K = _xy_eval(poly, x0, y0)
+        if a and b and abs(K) <= 99 and Fraction(a, b).denominator <= 9 and Fraction(b, a).denominator <= 9:
+            return poly, K, x0, y0, a, b
+    return {(0, 3): 1, (1, 1): 1}, 24, 4, 2, 2, 16
+
+
+_DX, _DY = r"\frac{dx}{dt}", r"\frac{dy}{dt}"
+
+
+@calc.calc_related_rates.ap_variant("ap_implicit_curve_rates")
+def _ap_related_rates_implicit_curve():
+    """FRQ style: a particle on an implicit curve; one coordinate's rate at a point gives the other's."""
+    poly, K, x0, y0, a, b = _implicit_rates_curve()
+    fx, fy = _partials(poly)
+    given = random.choice("xy")
+    other = "y" if given == "x" else "x"
+    r = _nonzero(-5, 5)
+    # F_x x' + F_y y' = 0 at the point: a x' + b y' = 0.
+    value = Fraction(-a * r, b) if given == "x" else Fraction(-b * r, a)
+    if random.random() < 0.5:
+        word = "increasing" if r > 0 else "decreasing"
+        moment = (f"At the instant the particle is at the point $({x0}, {y0})$, the ${given}$-coordinate of the "
+                  f"particle's position is {word} at a rate of ${abs(r)}$ units per second. At that instant, what is "
+                  f"the rate of change of the ${other}$-coordinate of the particle's position with respect to time, "
+                  "in units per second?")
+    else:
+        moment = (rf"At the instant when the particle is at the point $({x0}, {y0})$, $\frac{{d{given}}}{{dt}} = {r}$ "
+                  rf"units per second. Find $\frac{{d{other}}}{{dt}}$ at that instant, in units per second.")
+    problem = (f"For time $t \\ge 0$, a particle moves along the curve defined by the equation "
+               f"${_xy_tex(poly)} = {K}$. {moment} {_FRACTION_HINT}")
+    solution = frac_from(value)
+    s = Steps()
+    s.step(r"Differentiate both sides with respect to $t$. Each term needs the chain rule, and a product of $x$ "
+           r"and $y$ the product rule; collect the $\frac{dx}{dt}$ and $\frac{dy}{dt}$ terms.",
+           rf"\left({_xy_tex(fx)}\right)\frac{{dx}}{{dt}} + \left({_xy_tex(fy)}\right)\frac{{dy}}{{dt}} = 0")
+    s.step(f"Substitute $x = {x0}$ and $y = {y0}$.",
+           _join([_coef(a, _DX), _coef(b, _DY)]) + " = 0")
+    if given == "x":
+        s.step(rf"Substitute $\frac{{dx}}{{dt}} = {r}$ and solve for $\frac{{dy}}{{dt}}$.",
+               _join([str(a * r), _coef(b, _DY)]) + rf" = 0 \Rightarrow {_DY} = {_divide(-a * r, b)}")
+    else:
+        s.step(rf"Substitute $\frac{{dy}}{{dt}} = {r}$ and solve for $\frac{{dx}}{{dt}}$.",
+               _join([_coef(a, _DX), str(b * r)]) + rf" = 0 \Rightarrow {_DX} = {_divide(-b * r, a)}")
+    s.answer(solution)
     return problem, solution, s.done()

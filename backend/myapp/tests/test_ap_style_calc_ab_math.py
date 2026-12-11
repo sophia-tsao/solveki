@@ -402,6 +402,29 @@ class RelatedRatesParticleOnCurve(_Base):
             self.close(solution, want, problem, tol=1e-6)
 
 
+class RelatedRatesImplicitCurve(_Base):
+    name, variant = "calc_related_rates", "ap_implicit_curve_rates"
+
+    def test(self):
+        for problem, solution in self.samples():
+            lhs, K = self.search(r"defined by the equation \$(.*?) = " + INT + r"\$", problem).groups()
+            F = fn(lhs, "x", "y")
+            x0, y0 = map(int, self.search(r"point \$\(" + INT + ", " + INT + r"\)\$", problem).groups())
+            self.assertAlmostEqual(F(x0, y0), int(K), delta=1e-9, msg=problem)
+            worded = re.search(r"the \$([xy])\$-coordinate of the particle's position is (increasing|decreasing) at "
+                               r"a rate of \$(\d+)\$", problem)
+            if worded:
+                given, rate = worded[1], int(worded[3]) * (1 if worded[2] == "increasing" else -1)
+            else:
+                given, rate = self.search(r"\\frac\{d([xy])\}\{dt\} = " + INT + r"\$ units", problem).groups()
+                rate = int(rate)
+            # Move along the curve: F(x(t), y(t)) stays K, so F_x x' + F_y y' = 0.
+            Fx = deriv(lambda u: F(u, y0), x0)
+            Fy = deriv(lambda v: F(x0, v), y0)
+            want = -Fx * rate / Fy if given == "x" else -Fy * rate / Fx
+            self.close(solution, want, problem, tol=1e-6 * max(1, abs(want)))
+
+
 class MvtExponentialModel(_Base):
     name, variant = "calc_mvt_find_c", "ap_exponential_model"
 

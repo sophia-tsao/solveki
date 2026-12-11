@@ -1083,25 +1083,26 @@ def _partials(poly):
     return {k: v for k, v in fx.items() if v}, {k: v for k, v in fy.items() if v}
 
 
-@app.calc_implicit_curve_behavior.ap_variant("ap_given_derivative_tangent_line")
-def _ap_implicit_given_derivative():
-    """FRQ style: the curve and dy/dx = N/D are given; write the tangent line at a point on the curve."""
-    poly, x0, y0 = {(2, 1): 1, (0, 2): 1, (1, 0): -3}, 1, 1
-    for _ in range(300):
-        picks = random.sample(_MONOMIALS, 3)
-        if not any(i and j for i, j in picks) or not any(i for i, _ in picks) or not any(j for _, j in picks):
-            continue
-        cand = {ij: _nonzero(-3, 3) for ij in picks}
-        px, py = _nonzero(-2, 2), _nonzero(-2, 2)
-        fx, fy = _partials(cand)
-        nx, ny = _xy_eval(fx, px, py), _xy_eval(fy, px, py)
-        if ny == 0:
-            continue
-        m = Fraction(-nx, ny)
-        b = py - m * px
-        if _short_frac(m, 9, 30) and _short_frac(b, 9, 60):
-            poly, x0, y0 = cand, px, py
-            break
+
+
+def _xy_sub(poly, x, y):
+    """`poly` with x and y replaced by numbers, as LaTeX: ``(2)^{2} + 3(2)(-1)``, highest degree first."""
+    def factor(v, e):
+        return "" if e == 0 else f"({_ftex(v)})" if e == 1 else f"({_ftex(v)})^{{{e}}}"
+    terms = sorted((k for k, v in poly.items() if v), key=lambda ij: (-(ij[0] + ij[1]), -ij[0]))
+    out = []
+    for i, j in terms:
+        c = poly[(i, j)]
+        body = factor(x, i) + factor(y, j)
+        out.append(_ftex(c) + body if abs(c) != 1 else ("-" if c < 0 else "") + body)
+    return _join(out)
+
+
+def _dydx(poly):
+    r"""dy/dx = -F_x / F_y for the curve F(x, y) = K: (LaTeX ``\frac{N}{D}``, N dict, D dict).
+
+    The denominator's leading coefficient is made positive, the way the exam prints it.
+    """
     fx, fy = _partials(poly)
     top = {k: -v for k, v in fx.items()}
     bottom = dict(fy)
@@ -1109,20 +1110,156 @@ def _ap_implicit_given_derivative():
     if bottom[lead] < 0:
         top = {k: -v for k, v in top.items()}
         bottom = {k: -v for k, v in bottom.items()}
+    return rf"\frac{{{_xy_tex(top) if top else '0'}}}{{{_xy_tex(bottom)}}}", top, bottom
+
+
+def _tangent_check_curve(horizontal, want):
+    """A curve A x^2 + B xy + C y^j + D y + E x = K and the asked line, with the answer `want`.
+
+    Horizontal: the line y = k; the numerator of dy/dx is linear in x, so it vanishes at one x only.
+    Vertical: the point (a, 0) on the positive x-axis, where the denominator is (or isn't) 0.
+    """
+    for _ in range(500):
+        A, B, C = _nonzero(-3, 3), _nonzero(-3, 3), _nonzero(-3, 3)
+        j = random.choice([2, 3])
+        if horizontal:
+            Dc, k = random.randint(-5, 5), _nonzero(-4, 4)
+            if want:
+                x0 = _nonzero(-4, 4)
+                E = -(2 * A * x0 + B * k)
+            else:
+                E = random.randint(-6, 6)
+            poly = {(2, 0): A, (1, 1): B, (0, j): C, (0, 1): Dc, (1, 0): E}
+            if want:
+                K = _xy_eval(poly, x0, k)
+            else:
+                px, py = _nonzero(-3, 3), _nonzero(-3, 3)
+                K = _xy_eval(poly, px, py)
+                # The line y = k must meet the curve, so the student has to check the candidate point.
+                b1, c1 = B * k + E, C * k ** j + Dc * k - K
+                if py == k or b1 * b1 - 4 * A * c1 < 0:
+                    continue
+            if abs(E) > 9 or abs(K) > 99:
+                continue
+            xs = Fraction(-(B * k + E), 2 * A)
+            on_curve = _xy_eval(poly, xs, k) == K
+            fy_val = _xy_eval(_partials(poly)[1], xs, k)
+            if on_curve != want or (on_curve and fy_val == 0) or xs.denominator > 6:
+                continue
+            return poly, K, k
+        a = random.randint(1, 4)
+        E = random.randint(-5, 5)
+        Dc = -B * a if want else random.randint(-6, 6)
+        poly = {(2, 0): A, (1, 1): B, (0, j): C, (0, 1): Dc, (1, 0): E}
+        K = A * a * a + E * a
+        if 2 * A * a + E == 0 or (B * a + Dc == 0) != want or abs(Dc) > 9 or abs(K) > 99 or K == 0:
+            continue
+        return poly, K, a
+    poly = {(2, 0): 1, (0, 2): 2, (0, 1): 3}
+    return (poly, 5, -1) if horizontal else (poly, 16, 4)
+
+
+@app.calc_implicit_curve_behavior.ap_variant("ap_tangent_line_check")
+def _ap_tangent_line_check():
+    """FRQ style: given the curve and dy/dx = N/D, is the line y = k tangent, or is the tangent at (a, 0) vertical?"""
+    horizontal = random.random() < 0.5
+    want = random.random() < 0.5
+    poly, K, c = _tangent_check_curve(horizontal, want)
+    dydx, top, bottom = _dydx(poly)
+    lead = (f"Consider the curve defined by the equation ${_xy_tex(poly)} = {K}$. It can be shown that "
+            rf"$\frac{{dy}}{{dx}} = {dydx}$. ")
+    s = Steps()
+    if horizontal:
+        k = c
+        problem = lead + f"Is the horizontal line $y = {k}$ tangent to the curve?"
+        a1 = top.get((1, 0), 0)
+        a0 = top.get((0, 1), 0) * k + top.get((0, 0), 0)
+        xs = Fraction(-a0, a1)
+        value = _xy_eval(poly, xs, k)
+        d = _xy_eval(bottom, xs, k)
+        s.step(r"A horizontal tangent line needs $\frac{dy}{dx} = 0$: the numerator is $0$ and the denominator "
+               "is not.")
+        s.step(f"Set the numerator equal to $0$ with $y = {k}$.",
+               rf"{_poly_tex({1: a1, 0: a0})} = 0 \Rightarrow x = {_ftex(xs)}")
+        relation = "=" if value == K else r"\ne"
+        s.step(f"Check whether the point $({_ftex(xs)}, {k})$ is on the curve.",
+               rf"{_xy_sub(poly, xs, k)} = {_ftex(value)} {relation} {K}")
+        if want:
+            s.step(f"The point is on the curve, and there the denominator is ${_ftex(d)} \\ne 0$, so "
+                   f"$\\frac{{dy}}{{dx}} = 0$: the line $y = {k}$ is tangent to the curve at "
+                   f"$({_ftex(xs)}, {k})$.")
+        else:
+            s.step(f"The point is not on the curve, so the curve has no point with $y = {k}$ where "
+                   f"$\\frac{{dy}}{{dx}} = 0$. The line $y = {k}$ is not tangent to the curve.")
+    else:
+        a = c
+        problem = lead + (f"The curve intersects the positive $x$-axis at the point $({a}, 0)$. Is the line tangent "
+                          "to the curve at this point vertical?")
+        n, d = _xy_eval(top, a, 0), _xy_eval(bottom, a, 0)
+        s.step(r"A vertical tangent line needs the denominator of $\frac{dy}{dx}$ to be $0$ while the numerator "
+               "is not.")
+        s.step(f"Substitute $x = {a}$ and $y = 0$ into the numerator and the denominator.",
+               rf"\text{{numerator}} = {n}, \quad \text{{denominator}} = {d}")
+        if want:
+            s.step(r"The denominator is $0$ and the numerator is not, so $\frac{dy}{dx}$ is undefined there and the "
+                   "tangent line is vertical.")
+        else:
+            s.step(rf"The denominator is not $0$, so $\frac{{dy}}{{dx}} = {_divide(n, d)}$ is defined there and the "
+                   "tangent line is not vertical.")
+    forms = accept.yes_no(want)
+    s.answer(forms[0])
+    return problem, forms[0], s.done(), forms[1:]
+
+
+_STEP_SIZES = [Fraction(1, 10), Fraction(-1, 10), Fraction(1, 5), Fraction(-1, 5), Fraction(-2, 5), Fraction(2, 5),
+               Fraction(1, 2), Fraction(-1, 2)]
+
+
+def _curve_root_near(poly, K, x1, guess, span=0.5, n=40):
+    """True if F(x1, y) = K has a root y within `span` of `guess` (a sign change on a grid)."""
+    ys = [guess - span + 2 * span * i / n for i in range(n + 1)]
+    vals = [_xy_eval(poly, float(x1), y) - K for y in ys]
+    return any(v == 0 or v * w < 0 for v, w in zip(vals, vals[1:]))
+
+
+@app.calc_linear_approximation.ap_variant("ap_implicit_tangent_estimate")
+def _ap_implicit_tangent_estimate():
+    """FRQ style: a point on an implicit curve near (a, b) has x = a + h; estimate its y with the tangent line."""
+    poly, x0, y0, h = {(2, 1): 1, (0, 2): 1, (1, 0): -3}, 1, 1, Fraction(1, 10)
+    for _ in range(300):
+        picks = random.sample(_MONOMIALS, 3)
+        if not any(i and j for i, j in picks) or not any(i for i, _ in picks) or not any(j for _, j in picks):
+            continue
+        cand = {ij: _nonzero(-3, 3) for ij in picks}
+        px, py = _nonzero(-3, 3), _nonzero(-3, 3)
+        fx, fy = _partials(cand)
+        nx, ny = _xy_eval(fx, px, py), _xy_eval(fy, px, py)
+        step = random.choice(_STEP_SIZES)
+        if ny == 0 or nx == 0 or not _short_frac(Fraction(-nx, ny), 9, 30):
+            continue
+        K = _xy_eval(cand, px, py)
+        est = py + Fraction(-nx, ny) * step
+        if abs(K) <= 99 and _short_frac(est, 90, 999) and _curve_root_near(cand, K, px + step, float(est)):
+            poly, x0, y0, h = cand, px, py, step
+            break
     K = _xy_eval(poly, x0, y0)
+    dydx, top, bottom = _dydx(poly)
     nv, dv = _xy_eval(top, x0, y0), _xy_eval(bottom, x0, y0)
     m = Fraction(nv, dv)
-    b = y0 - m * x0
-    dydx = rf"\frac{{{_xy_tex(top) if top else '0'}}}{{{_xy_tex(bottom)}}}"
+    x1 = x0 + h
+    est = y0 + m * h
+    forms = app._exact_forms(est)
     problem = (
-        f"Consider the curve given by ${_xy_tex(poly)} = {K}$. It can be shown that $\\frac{{dy}}{{dx}} = {dydx}$. "
-        f"Write an equation for the line tangent to the curve at the point $({x0}, {y0})$. {_LINE_HINT}"
+        f"Consider the curve defined by the equation ${_xy_tex(poly)} = {K}$. It can be shown that "
+        rf"$\frac{{dy}}{{dx}} = {dydx}$. There is a point on the curve near $({x0}, {y0})$ with $x$-coordinate "
+        f"${num(x1)}$. Use the line tangent to the curve at $({x0}, {y0})$ to approximate the $y$-coordinate of "
+        "this point. Give the exact value of the approximation as a decimal, or as a fraction a/b."
     )
-    forms = der._line_forms(m, b)
     s = Steps()
-    s.step(f"The slope of the tangent line is $\\frac{{dy}}{{dx}}$ at the point. Substitute $x = {x0}$ and "
+    s.step(f"The slope of the tangent line is $\\frac{{dy}}{{dx}}$ at $({x0}, {y0})$. Substitute $x = {x0}$ and "
            f"$y = {y0}$.", rf"\left.\frac{{dy}}{{dx}}\right|_{{({x0}, {y0})}} = {_divide(nv, dv)}")
-    s.formula("The point-slope form of the tangent line", rf"y - {paren(y0)} = {_ftex(m)}\left({_shift(x0)}\right)")
-    s.step("Solve for $y$.", f"y = {_poly_tex({1: m, 0: b}) if m else _ftex(b)}")
+    s.formula("The tangent line at the point", rf"y = {y0} + {paren(_ftex(m))}\left({_shift(x0)}\right)")
+    s.step(f"Evaluate it at $x = {num(x1)}$, a change of ${num(h)}$ in $x$.",
+           rf"y \approx {y0} + {paren(_ftex(m))}({num(h)}) = {app._dtex(est)}")
     s.answer(forms[0])
     return problem, forms[0], s.done(), forms[1:]

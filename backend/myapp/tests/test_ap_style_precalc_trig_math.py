@@ -810,6 +810,214 @@ class PolarLine(_Base):
             self.assertGreater(hits, 10)
 
 
+# --- round 2: exam formats ------------------------------------------------------------------------
+
+def trig_py(tex):
+    r"""LaTeX trig expression (``\frac{6}{\tan x\,(\csc^2 x - 1)}``, ``2\sin^2(x)-\sin(x)-1``) as Python."""
+    s = tex.replace(r"\,", "").replace(" ", "")
+    while True:
+        new = re.sub(r"\\frac\{([^{}]*)\}\{([^{}]*)\}", r"((\1)/(\2))", s)
+        if new == s:
+            break
+        s = new
+    s = re.sub(r"\\(sin|cos|tan|csc|sec|cot)\^2(?:\(x\)|x)", r"(\1(x))**2", s)
+    s = re.sub(r"\\(sin|cos|tan|csc|sec|cot)(?:\(x\)|x)", r"\1(x)", s)
+    s = re.sub(r"(\d|\))(\(|[a-z])", r"\1*\2", s)
+    s = re.sub(r"(\d|\))(\(|[a-z])", r"\1*\2", s)
+    assert "\\" not in s, (tex, s)
+    return s
+
+
+_TRIG_ENV = {"sin": math.sin, "cos": math.cos, "tan": math.tan,
+             "csc": lambda x: 1 / math.sin(x), "sec": lambda x: 1 / math.cos(x), "cot": lambda x: 1 / math.tan(x)}
+
+
+def trig_fn(tex):
+    code = compile(trig_py(tex), "<trig>", "eval")
+    return lambda x: eval(code, {"__builtins__": {}, **_TRIG_ENV}, {"x": x})  # noqa: S307 - our own generated text
+
+
+def signed_pi(text):
+    """``-3pi/4`` / ``pi`` / ``0`` in radians."""
+    text = text.strip()
+    return -_pi(text[1:]) if text.startswith("-") else _pi(text)
+
+
+class TrigQuadraticExact(_Base):
+    name, variant, units = "pc_trig_quadratic", "ap_exact_solve", UNITS
+
+    def zeros(self, g, lo, hi, lo_closed, hi_closed):
+        """Every zero of g on the interval: grid local minima of |g| refined by ternary search, plus closed ends."""
+        n = 1440
+        h = (hi - lo) / n
+        xs = [lo + h * i for i in range(n + 1)]
+
+        def mag(x):
+            try:
+                return abs(g(x))
+            except ZeroDivisionError:
+                return math.inf
+        ms = [mag(x) for x in xs]
+        found = []
+        for i in range(1, n):
+            if ms[i] <= ms[i - 1] and ms[i] <= ms[i + 1] and ms[i] < 0.1:
+                a, b = xs[i - 1], xs[i + 1]
+                for _ in range(80):
+                    m1, m2 = a + (b - a) / 3, b - (b - a) / 3
+                    a, b = (a, m2) if mag(m1) < mag(m2) else (m1, b)
+                x = (a + b) / 2
+                if mag(x) < 1e-9 and lo + 1e-7 < x < hi - 1e-7:
+                    found.append(x)
+        for end, closed in ((lo, lo_closed), (hi, hi_closed)):
+            if closed and mag(end) < 1e-9:
+                found.append(end)
+        out = []
+        for x in sorted(found):
+            if not out or x - out[-1] > 1e-6:
+                out.append(x)
+        return out
+
+    def test(self):
+        gen = LOCAL_GENERATORS[self.name]
+        for unit in self.units:
+            random.seed(0)
+            for _ in range(SAMPLES):
+                with angle_units(unit):
+                    problem, solution, _steps, alts = gen(variant=self.variant)
+                eq, interval = self.search(r"solve \$(.+?)\$ for \$(.+?)\$\. Give all", problem).groups()
+                lhs, rhs = eq.split(" = ")
+                r = int(rhs)
+                lo, lo_rel, hi_rel, hi = self.search(r"^(.+?) (\\leq|<) x (\\leq|<) (.+)$", interval).groups()
+                lo, hi = ang(lo), ang(hi)
+                func = self.search(r"\\(sin|cos|tan)", lhs)[1]
+                # The equation is a polynomial (degree <= 2) in u = func(x): read its coefficients off p(0), p(1), p(-1),
+                # solve for u by the quadratic formula, then solve func(x) = u on the interval (simple zeros in x
+                # except where u = +-1, whose double zeros |sin x - u| still locates to ~1e-8).
+                code = compile(trig_py(lhs), "<poly>", "eval")
+                p = lambda u: eval(code, {"__builtins__": {}, func: lambda x: u}, {"x": 0}) - r  # noqa: E731,S307
+                C, s1, s2 = p(0), p(1), p(-1)
+                A, B = (s1 + s2) / 2 - C, (s1 - s2) / 2
+                if A == 0:
+                    us = [-C / B]
+                else:
+                    disc = B * B - 4 * A * C
+                    us = [] if disc < -1e-12 else [(-B + sg * math.sqrt(max(disc, 0))) / (2 * A) for sg in (1, -1)]
+                g = _TRIG_ENV[func]
+                want = []
+                for u in us:
+                    want += self.zeros(lambda x, u=u: g(x) - u, lo, hi, lo_rel == r"\leq", hi_rel == r"\leq")
+                want = sorted({round(w, 9) for w in want})
+                self.assertTrue(want, problem)
+                items = [t.strip() for t in solution.split(",")]
+                degrees = "in degrees" in problem
+                got = sorted(math.radians(float(t)) if degrees else signed_pi(t) for t in items)
+                self.assertEqual(len(got), len(want), problem + " -> " + solution)
+                for a, b in zip(got, want):
+                    self.assertAlmostEqual(a, b, delta=1e-7, msg=problem)
+                # Any order is accepted, and in radians the 3dp decimals too.
+                accepted = {solution, *alts}
+                self.assertIn(", ".join(reversed(items)), accepted, problem)
+                if not degrees:
+                    self.assertIn(", ".join(f"{v:.3f}".rstrip("0").rstrip(".") for v in got), accepted, problem)
+
+
+class IdentitySingleTan(_Base):
+    name, variant = "pc_simplify_trig_identity", "ap_single_term_tan"
+
+    def test(self):
+        gen = LOCAL_GENERATORS[self.name]
+        random.seed(0)
+        for _ in range(SAMPLES):
+            problem, solution, _steps, forms = gen(variant=self.variant)
+            expr = self.search(r"Let \$[fgh]\(x\) = (.+?)\$ for all", problem)[1]
+            f = trig_fn(expr)
+            options = forms.options
+            self.assertEqual(len(set(options)), 4, problem)
+            self.assertIn(solution, options, problem)
+
+            def option_fn(text):
+                m = re.fullmatch(r"(-?\d+)( tan x|/tan x)", text)
+                self.assertIsNotNone(m, text)
+                c = int(m[1])
+                return (lambda x: c * math.tan(x)) if m[2] == " tan x" else (lambda x: c / math.tan(x))
+            xs = [0.3, 0.7, 1.2, 2.0, -0.4, 2.6]
+            matching = [o for o in options if all(abs(option_fn(o)(x) - f(x)) < 1e-9 * max(1, abs(f(x))) for x in xs)]
+            self.assertEqual(matching, [solution], problem)
+
+
+_HIGH = r"(?:highest|farthest right|farthest outward) position|deepest"
+_LOW = r"(?:lowest|farthest left|farthest inward) position|shallowest"
+_UP = r"moving (?:upward|to the right|outward)|rising"
+_DOWN = r"moving (?:downward|to the left|inward)|falling"
+
+
+class SinusoidIntervalBehavior(_Base):
+    name, variant = "pc_sinusoid_features", "ap_interval_behavior"
+
+    def test(self):
+        gen = LOCAL_GENERATORS[self.name]
+        random.seed(0)
+        for _ in range(SAMPLES):
+            problem, solution, _steps, forms = gen(variant=self.variant)
+            self.assertEqual(len(set(forms.options)), 4, problem)
+            self.assertIn(solution, forms.options, problem)
+            letter = self.search(r"The sinusoidal function \$([a-z])\$", problem)[1]
+            state = self.search(r"At time \$t = 0\$, [a-z ]+? is (?:at its )?(.+?)\. ", problem)[1]
+            if re.search(_HIGH, state):
+                phi = 0.0
+            elif re.search(_LOW, state):
+                phi = math.pi
+            elif re.search(_UP, state):
+                phi = -math.pi / 2
+            else:
+                self.assertRegex(state, _DOWN)
+                phi = math.pi / 2
+            m = re.search(r"between \$(-?\d+)\$ and \$(-?\d+)\$", problem)
+            if m:
+                lo, hi = int(m[1]), int(m[2])
+                D, A = (lo + hi) / 2, (hi - lo) / 2
+            else:
+                D, A = 0, int(self.search(r"at most \$(\d+)\$", problem)[1])
+            m = re.search(r"\$(\d+)\$ full cycles each second", problem)
+            P = 1 / int(m[1]) if m else int(self.search(r"One full cycle takes \$(\d+)\$", problem)[1])
+            h = lambda t: D + A * math.cos(2 * math.pi * t / P + phi)  # noqa: E731
+            # The key points after t = 0, in order, found by scanning for slope and midline sign changes.
+            n = 4000
+            ts = [1.3 * P * k / n for k in range(1, n + 1)]
+            keys = []
+            for t0, t1 in zip(ts, ts[1:]):
+                d0, d1 = h(t0 + 1e-9 * P) - h(t0), h(t1 + 1e-9 * P) - h(t1)
+                if d0 > 0 >= d1:
+                    keys.append((t0, "max"))
+                elif d0 < 0 <= d1:
+                    keys.append((t0, "min"))
+                if (h(t0) - D) * (h(t1) - D) < 0:
+                    keys.append((t0, "mid"))
+            keys.sort()
+            described = re.findall(r"([QRSU]) is the (?:first|next) point after (?:\$t = 0\$|[QRSU]) where "
+                                   r"(?:\$[a-z]\$ reaches a (maximum|minimum)|the graph of \$[a-z]\$ crosses its (midline))",
+                                   problem)
+            self.assertEqual([lab for lab, *_ in described], ["Q", "R", "S", "U"], problem)
+            kinds = [{"maximum": "max", "minimum": "min"}.get(a or b, "mid") for _, a, b in described]
+            self.assertEqual([k for _, k in keys[:4]], kinds, problem)
+            first, second = self.search(r"between the \$t\$-coordinates of ([QRSU]) and ([QRSU])", problem).groups()
+            i = "QRSU".index(first)
+            self.assertEqual("QRSU".index(second), i + 1)
+            tm = (keys[i][0] + keys[i + 1][0]) / 2
+            e = P * 1e-4
+            above = h(tm) > D
+            inc = h(tm + e) > h(tm - e)
+            cup = h(tm + e) - 2 * h(tm) + h(tm - e) > 0
+            if "is true about" in problem:
+                side = ("positive" if above else "negative") if D == 0 else (
+                    "above its midline" if above else "below its midline")
+                want = f"{letter} is {side} and {'increasing' if inc else 'decreasing'}"
+            else:
+                want = (f"concave {'up' if cup else 'down'}, and the rate of change of {letter} is "
+                        f"{'increasing' if cup else 'decreasing'}")
+            self.assertEqual(solution, want, problem)
+
+
 # --- dropdowns -----------------------------------------------------------------------------------
 
 class DropdownTests(SimpleTestCase):
@@ -820,6 +1028,8 @@ class DropdownTests(SimpleTestCase):
         ("pc_sinusoid_features", "ap_increasing_concave", None),
         ("pc_sinusoid_features", "ap_increasing_concave", "degrees"),
         ("pc_sinusoid_features", "ap_increasing_concave", "radians"),
+        ("pc_sinusoid_features", "ap_interval_behavior", None),
+        ("pc_simplify_trig_identity", "ap_single_term_tan", None),
     ]
 
     def test_cards_are_dropdowns(self):

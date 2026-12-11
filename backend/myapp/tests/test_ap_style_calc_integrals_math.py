@@ -643,3 +643,114 @@ class TaylorError(_Base):
             f = sum(float(term(n)) for n in range(0, 400))
             P = sum(float(term(n)) for n in range(0, k + 1))
             self.assertLessEqual(abs(P - f), float(bound) + 1e-15, problem)
+
+
+# ------------------------------------ round 2 ------------------------------------
+
+def tex_fn(tex, var="t"):
+    """A LaTeX expression (fractions, powers, sin/cos/arctan, e^) as a Python function of `var`."""
+    from myapp.tests.test_ap_style_calc_limits_apps_math import NAMES, py
+
+    code = compile(py(tex.replace(r"\arctan", "ATAN")), "<tex>", "eval")
+    names = {**NAMES, "ATAN": math.atan}
+    return lambda v: eval(code, {"__builtins__": {}}, {**names, var: v})  # noqa: S307 - test-only input
+
+
+_HEIGHT_FACTORS = {"half its base": 0.5, "twice its base": 2, "three times its base": 3, "one third of its base": 1 / 3}
+
+
+def sign_changes(f, lo, hi, n=4000):
+    """The points in (lo, hi) where f changes sign, located on a fine grid and rounded to 1e-6."""
+    xs = [lo + (hi - lo) * i / n for i in range(n + 1)]
+    out = []
+    for a, b in zip(xs, xs[1:]):
+        if f(a) * f(b) < 0:
+            out.append(round(bisect(f, a, b), 6))
+    return out
+
+
+class RectangleCrossSections(_Base):
+    name, variant = "calc_volume_revolution", "ap_rectangle_cross_sections"
+
+    def test(self):
+        for problem, solution in self.samples():
+            f = poly(self.search(r"\$f\(x\) = ([^$]+)\$", problem)[1])
+            g_m = re.search(r"\$g\(x\) = ([^$]+)\$", problem)
+            g = poly(g_m[1]) if g_m else {}
+            base = lambda x: peval(f, x) - peval(g, x)  # noqa: E731
+            ends = re.search(r"from \$x = " + INT + r"\$ to \$x = " + INT + r"\$", problem)
+            if ends:
+                a, b = int(ends[1]), int(ends[2])
+            else:
+                roots = sign_changes(base, -20.00037, 20.00041)
+                self.assertEqual(len(roots), 2, problem)
+                a, b = roots
+            self.assertGreater(base((a + b) / 2), 0, problem)
+            if "with height $x$" in problem:
+                area = lambda x: x * base(x)  # noqa: E731
+                self.assertGreaterEqual(a, 0, problem)
+            else:
+                words = self.search(r"height equal to (.*?) in region", problem)[1]
+                k = _HEIGHT_FACTORS[words]
+                area = lambda x: k * base(x) ** 2  # noqa: E731
+            want = integrate(area, a, b)
+            self.close(solution, want, problem, 1e-6 * max(1, want))
+
+
+class OppositeDirections(_Base):
+    name, variant = "calc_particle_motion", "ap_opposite_directions"
+
+    def test(self):
+        for problem, solution in self.samples():
+            x_h = poly(self.search(r"x_H\(t\) = ([^$]+)\$", problem)[1], "t")
+            v_j = tex_fn(self.search(r"v_J\(t\) = ([^$]+)\$", problem)[1])
+            T = int(self.search(r"for \$0 < t < (\d+)\$", problem)[1])
+            v_h = lambda t: (peval(x_h, t + 1e-6) - peval(x_h, t - 1e-6)) / 2e-6  # noqa: E731
+            # March through (0, T) on a fine grid; collect maximal runs where the velocities have opposite signs.
+            runs, start, n = [], None, 2000
+            for i in range(n):
+                t = T * (i + 0.5) / n
+                opposite = v_h(t) * v_j(t) < 0
+                if opposite and start is None:
+                    start = T * i / n
+                if not opposite and start is not None:
+                    runs.append((start, T * i / n))
+                    start = None
+            if start is not None:
+                runs.append((start, T))
+            want = [(round(lo), round(hi)) for lo, hi in runs]
+            self.assertTrue(all(abs(lo - a) < 0.01 and abs(hi - b) < 0.01 for (lo, hi), (a, b) in zip(runs, want)))
+            self.assertEqual(parse_union(solution), want, problem)
+
+
+class InflectionFromGraph(_Base):
+    name, variant = "calc_ftc_derivative", "ap_inflection_from_graph"
+
+    def test(self):
+        for problem, solution in self.samples():
+            pts = points(problem)
+            L, R = pts[0][0], pts[-1][0]
+            self.assertIn(f"${L} < x < {R}$", problem)
+            # g'' = f'; sample the slope of f on both sides of every candidate x.
+            want = []
+            for x in range(L + 1, R):
+                left = interp(pts, x) - interp(pts, x - 0.25)
+                right = interp(pts, x + 0.25) - interp(pts, x)
+                if left * right < 0:
+                    want.append(x)
+            self.assertTrue(want, problem)
+            self.assertEqual([int(v) for v in solution.split(",")], want, problem)
+
+
+class ModelAverage(_Base):
+    name, variant = "calc_average_value", "ap_model_average"
+
+    def test(self):
+        for problem, solution in self.samples():
+            W = tex_fn(self.search(r"W\(t\) = ([^$]+)\$ models", problem)[1])
+            T = int(self.search(r"time interval \$0 \\le t \\le (\d+)\$", problem)[1])
+            want = integrate(W, 0, T, 400) / T
+            self.close(solution, want, problem)
+            self.assertEqual(len(solution.split(".")[-1]) <= 3, True, solution)
+            if re.search(r"\\(sin|cos|arctan)", problem):
+                self.assertIn("radian mode", problem)

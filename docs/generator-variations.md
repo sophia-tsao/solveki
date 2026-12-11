@@ -1276,3 +1276,48 @@ AP-style variants ask a topic's concept the way the AP Precalculus and AP Calcul
 
 The hard constraints above still apply. To see a topic's AP-style question, run `python manage.py preview_steps <generator> --variant ap_<name>`. To see all of its variants, use `--all-variants`.
 
+
+### Checked against the released exams
+
+In December 2026 the AP-style variants were compared against three sets of released exams: the 2024 and 2025 free-response questions for AB, BC and Precalculus, and the 2014 AB practice exam (multiple choice and free response). The exams are used only to check format. Their scenarios, numbers and wording are never copied. The 2014 practice exam must not be redistributed.
+
+That comparison led to these changes.
+
+**Radians.** The AP Precalculus exam assumes radians. Every AP-style Precalc angle variant now defaults to radians, and a card the student switches to degrees is still served in degrees.
+
+**Precalculus formats added:**
+
+| Exam format | Variant |
+|---|---|
+| Q4(A), no calculator: solve on an interval, exact answers in terms of pi | `pc_trig_quadratic[ap_exact_solve]` |
+| Q4(B): rewrite as a single term involving tan x (asked in 2024 and 2025) | `pc_simplify_trig_identity[ap_single_term_tan]`, a dropdown |
+| Q3(C): positive/negative and increasing/decreasing between labeled points; concavity and rate of change | `pc_sinusoid_features[ap_interval_behavior]`, a dropdown |
+| Q3(B): find a, b, c or d of a sin(b(t + c)) + d from a period or frequency stated in words | `pc_sinusoidal_model[ap_find_constants]` |
+| Q2(B): estimate a value from the average rate of change (the secant line) | `pc_quadratic_model_predict[ap_secant_estimate]` |
+
+**Calculus formats added:**
+
+| Exam format | Variant |
+|---|---|
+| Is the horizontal line y = k, or the vertical line at an x-intercept, tangent to an implicit curve? | `calc_implicit_curve_behavior[ap_tangent_line_check]`, a yes/no dropdown |
+| A particle on an implicit curve: find dx/dt from dy/dt | `calc_related_rates[ap_implicit_curve_rates]` |
+| Rectangle cross sections whose height is a multiple of the base | `calc_volume_revolution[ap_rectangle_cross_sections]` |
+| Use the tangent line to an implicit curve to approximate a nearby y | `calc_linear_approximation[ap_implicit_tangent_estimate]` |
+| Intervals where two particles move in opposite directions | `calc_particle_motion[ap_opposite_directions]` |
+| Inflection points of g(x) = ∫f, read from the graph of f | `calc_ftc_derivative[ap_inflection_from_graph]` |
+| Calculator-active average value of a model in context | `calc_average_value[ap_model_average]` |
+
+`calc_implicit_curve_behavior[ap_tangent_line_check]` replaces `ap_given_derivative_tangent_line`, which asked for a tangent line and so overlapped the Implicit Differentiation topic.
+
+**Formats that already matched:**
+- "selected values" tables of f, f′, g, g′;
+- derivative estimates from unequally spaced tables, with units;
+- Riemann and trapezoidal sums from tables;
+- the MVT on a model, solved by calculator;
+- the graph of f′ described in words;
+- particle total distance;
+- separable-equation particular solutions;
+- choosing a model type from rates of change;
+- exact log equations.
+
+A topic with two AP-style variants splits the 50% AP share between them.

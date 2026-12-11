@@ -7,6 +7,7 @@ calculator-active answers correct to three decimal places, abstract-function
 items. AP-style variants are served most often (see ``_variants.AP_SHARE``).
 They follow the hard constraints in docs/generator-variations.md.
 """
+import itertools
 import math
 import random
 from decimal import Decimal, ROUND_HALF_UP
@@ -162,7 +163,7 @@ def _hours(t):
 @geometry.angle_sum.ap_variant("ap_quadrant_signs")
 def _ap_angle_sum_quadrants():
     """sin or cos of alpha + beta for angles outside Quadrant I: each quadrant sets a sign."""
-    unit = angle_unit()
+    unit = angle_unit(RADIANS)
     ask = random.choice(["sin", "cos"])
     for _ in range(100):
         qa, qb = random.choice([2, 3, 4]), random.choice([1, 2, 3, 4])
@@ -354,7 +355,7 @@ def _ap_complex_argument():
 @pc.pc_law_of_sines.ap_variant("ap_obtuse_angle")
 def _ap_sines_obtuse():
     """SSA with two triangles: the obtuse solution is the supplement of the inverse sine."""
-    unit = angle_unit()
+    unit = angle_unit(RADIANS)
     for _ in range(200):
         rad_a, A = pc._triangle_angle(20, 65, unit)
         b = random.randint(6, 25)
@@ -393,7 +394,7 @@ def _ap_sines_obtuse():
 @pc.pc_law_of_cosines_side.ap_variant("ap_parallelogram_diagonal")
 def _ap_cosines_parallelogram():
     """The longer diagonal of a parallelogram: the Law of Cosines with the obtuse angle."""
-    unit = angle_unit()
+    unit = angle_unit(RADIANS)
     rad, T = pc._triangle_angle(25, 80, unit)
     p, q = random.sample(range(5, 31), 2)
     d = math.sqrt(p * p + q * q + 2 * p * q * math.cos(rad))
@@ -418,7 +419,7 @@ def _ap_cosines_parallelogram():
 @pc.pc_oblique_triangle_area.ap_variant("ap_split_plot")
 def _ap_area_split_plot():
     """A plot split by a fence into two triangles, each given by two sides and the included angle."""
-    unit = angle_unit()
+    unit = angle_unit(RADIANS)
     r1, T1 = pc._triangle_angle(20, 80, unit)
     r2, T2 = pc._triangle_angle(20, 80, unit)
     AB, AC, AD = (random.randint(10, 60) for _ in range(3))
@@ -448,7 +449,7 @@ def _ap_area_split_plot():
 @pc.pc_inverse_trig.ap_variant("ap_symmetry_solution")
 def _ap_inverse_symmetry():
     """Solve sin/cos/tan(theta) = v on an interval outside the inverse function's range (AP Q4 style)."""
-    unit = angle_unit()
+    unit = angle_unit(RADIANS)
     case = random.choice(["sin_q2", "sin_q3", "cos", "tan"])
     if case == "tan":
         v = Fraction(random.choice([k for k in range(10, 401, 5) if k != 100]) * random.choice([1, -1]), 100)
@@ -498,7 +499,7 @@ def _ap_inverse_symmetry():
 @pc.pc_double_angle.ap_variant("ap_from_tangent")
 def _ap_double_from_tangent():
     """tan x and the quadrant are given; find sin 2x or cos 2x exactly."""
-    unit = angle_unit()
+    unit = angle_unit(RADIANS)
     q = random.choice([2, 3, 4])
     sin_x, cos_x = _angle_in(q)
     tan_x = sin_x / cos_x
@@ -527,7 +528,7 @@ def _ap_double_from_tangent():
 @pc.pc_solve_trig_equation.ap_variant("ap_calculator_solutions")
 def _ap_trig_equation_calculator():
     """a sin x + b = c with a non-special value: both solutions in one turn, calculator active."""
-    unit = angle_unit()
+    unit = angle_unit(RADIANS)
     func = random.choice(["sin", "cos"])
     a = random.randint(2, 6)
     k = random.choice([i for i in range(-a + 1, a) if i != 0 and Fraction(i, a) not in (Fraction(1, 2), Fraction(-1, 2))]
@@ -613,7 +614,7 @@ def _ap_polar_point_on_curve():
 @pc.pc_rectangular_to_polar.ap_variant("ap_negative_radius")
 def _ap_rect_to_polar_negative_r():
     """theta for (x, y) written with r < 0: the angle points the opposite way."""
-    unit = angle_unit()
+    unit = angle_unit(RADIANS)
     x, y = random.sample([v for v in range(-9, 10) if v != 0], 2)
     if abs(x) == abs(y):
         y = y + (1 if y > 0 else -1)
@@ -932,7 +933,7 @@ def _one_turn_solutions(func, r):
 @pc.pc_trig_quadratic.ap_variant("ap_greatest_solution")
 def _ap_trig_quadratic_greatest():
     """Factor a quadratic in sin x or cos x, reject roots outside [-1, 1], give the greatest solution."""
-    unit = angle_unit()
+    unit = angle_unit(RADIANS)
     func = random.choice(["sin", "cos"])
     for _ in range(200):
         r1, r2 = random.choice(_ROOTS), random.choice(_ROOTS)
@@ -967,6 +968,135 @@ def _ap_trig_quadratic_greatest():
            "x \\approx " + ", ".join(f"{num(conv(x))}{deg}" for x in sols))
     s.answer(solution, lead="The greatest, rounded to the nearest thousandth, is")
     return problem, solution, s.done()
+
+
+# Exact square roots of the special values sin^2, cos^2 or tan^2 can take: value -> LaTeX of its root.
+_SQRT_TEX = {Fraction(1, 4): r"\frac{1}{2}", Fraction(1, 2): r"\frac{\sqrt{2}}{2}", Fraction(3, 4): r"\frac{\sqrt{3}}{2}",
+             Fraction(1): "1", Fraction(1, 3): r"\frac{\sqrt{3}}{3}", Fraction(3): r"\sqrt{3}", Fraction(0): "0"}
+_SQUARE_VALUES = {"sin": [Fraction(1, 4), Fraction(1, 2), Fraction(3, 4), Fraction(1)],
+                  "cos": [Fraction(1, 4), Fraction(1, 2), Fraction(3, 4), Fraction(1)],
+                  "tan": [Fraction(1, 3), Fraction(1), Fraction(3)]}
+# Rational roots u of a quadratic in sin x / cos x (or tan x) whose solutions are special angles, and roots to reject.
+_SPECIAL_ROOTS = {"sin": [Fraction(v) for v in ("0", "1", "-1", "1/2", "-1/2")],
+                  "cos": [Fraction(v) for v in ("0", "1", "-1", "1/2", "-1/2")],
+                  "tan": [Fraction(v) for v in ("0", "1", "-1")]}
+_REJECTED_ROOTS = [Fraction(v) for v in ("2", "-2", "3", "-3", "3/2", "-3/2")]
+# Intervals in degrees: (lo, hi, lo closed, hi closed); the full turn is drawn most often.
+_EXACT_INTERVALS = [(0, 360, True, False)] * 3 + [(0, 180, True, True), (-180, 180, False, True), (0, 90, True, True),
+                                                  (-90, 90, True, True)]
+_TAN_INTERVALS = [(0, 360, True, False)] * 3 + [(0, 180, True, True), (-90, 90, False, False), (-180, 180, False, True)]
+
+
+def _pi_answer(fr):
+    """A signed multiple of pi as typeable text: ``0``, ``pi/2``, ``-3pi/4``, ``2pi``."""
+    fr = Fraction(fr)
+    sign = "-" if fr < 0 else ""
+    return sign + _pi_text(abs(fr))
+
+
+def _trig_value(func, deg):
+    x = math.radians(deg)
+    return {"sin": math.sin, "cos": math.cos, "tan": math.tan}[func](x)
+
+
+def _special_solutions(func, values, lo, hi, lo_closed, hi_closed):
+    """Whole-degree x in the interval with func(x) equal to one of `values` (tan undefined at odd multiples of 90)."""
+    out = []
+    for d in range(lo, hi + 1):
+        if (d == lo and not lo_closed) or (d == hi and not hi_closed):
+            continue
+        if func == "tan" and d % 180 == 90:
+            continue
+        if any(abs(_trig_value(func, d) - float(v)) < 1e-9 for v in values):
+            out.append(d)
+    return out
+
+
+def _interval_tex(lo, hi, lo_closed, hi_closed, unit, var="x"):
+    lo_rel, hi_rel = (r"\leq" if lo_closed else "<"), (r"\leq" if hi_closed else "<")
+    return rf"{angle_tex(lo, unit)} {lo_rel} {var} {hi_rel} {angle_tex(hi, unit)}"
+
+
+def _angle_list_forms(degs, unit):
+    """Every accepted spelling of a list of angles (whole degrees) in any order: exact pi multiples, or degrees."""
+    if unit != RADIANS:
+        return accept.values(degs, var="x")
+    fracs = [Fraction(d, 180) for d in sorted(degs)]
+    forms = []
+    for order in itertools.permutations(fracs):
+        exact = ", ".join(_pi_answer(f) for f in order)
+        forms += [exact, exact.replace("pi", "π"), f"x = {exact}", ", ".join(num(float(f) * math.pi) for f in order)]
+    return accept.words(*forms)
+
+
+@pc.pc_trig_quadratic.ap_variant("ap_exact_solve")
+def _ap_trig_quadratic_exact():
+    """AP Q4(A)(ii), no calculator: every solution of k f^2(x) = m, or of a factorable quadratic in f(x), on an interval."""
+    unit = angle_unit(RADIANS)
+    for _ in range(300):
+        func = random.choice(["sin", "cos", "sin", "cos", "tan"])
+        lo, hi, lo_closed, hi_closed = random.choice(_TAN_INTERVALS if func == "tan" else _EXACT_INTERVALS)
+        squared = random.random() < 0.5
+        if squared:
+            v = random.choice(_SQUARE_VALUES[func])
+            k = v.denominator * random.randint(1, 3)
+            m = int(v * k)
+            roots = [v]
+            values = [math.sqrt(v), -math.sqrt(v)]
+        else:
+            good = _SPECIAL_ROOTS[func]
+            r1 = random.choice(good)
+            r2 = random.choice(good + _REJECTED_ROOTS) if func != "tan" else random.choice(good)
+            if r1 == r2 == 0:
+                continue
+            roots = sorted({r1, r2})
+            values = [float(r) for r in roots if abs(r) <= 1]
+        sols = _special_solutions(func, values, lo, hi, lo_closed, hi_closed)
+        if 1 <= len(sols) <= 4 and not (unit == RADIANS and sols == [180]):
+            break
+    else:
+        func, squared, lo, hi, lo_closed, hi_closed = "sin", True, 0, 360, True, False
+        v, k, m = Fraction(1, 4), 4, 1
+        roots, values, sols = [v], [0.5, -0.5], [30, 150, 210, 330]
+    f, fsq = rf"\{func}(x)", rf"\{func}^2(x)"
+    if squared:
+        if random.random() < 0.5:
+            equation = f"{_coef(k, fsq)} = {m}"
+        else:
+            equation = f"{_coef(k, fsq)} - {m} = 0"
+    else:
+        r1, r2 = roots[0], roots[-1]
+        q1, p1, q2, p2 = r1.denominator, r1.numerator, r2.denominator, r2.numerator
+        A, B, C = q1 * q2, -(q1 * p2 + q2 * p1), p1 * p2
+        if len(roots) == 1:
+            A, B, C = q1 * q1, -2 * q1 * p1, p1 * p1
+        g = gcd(gcd(A, abs(B)), abs(C)) or 1
+        A, B, C = A // g, B // g, C // g
+        equation = f"{pc._format_quadratic_trig(A, B, C, func)} = 0"
+    interval = _interval_tex(lo, hi, lo_closed, hi_closed, unit)
+    if unit == RADIANS:
+        ask = ("Give all solutions as exact values in terms of pi (such as 3pi/4), separated by commas. You may list them "
+               "in any order.")
+    else:
+        ask = "Give all solutions in degrees, separated by commas. You may list them in any order."
+    problem = f"Without using a calculator, solve ${equation}$ for ${interval}$. {ask}"
+    forms = _angle_list_forms(sols, unit)
+    solution = forms[0]
+    s = Steps()
+    if squared:
+        s.step(f"Isolate ${fsq}$.", rf"{fsq} = {_tex(Fraction(m, k))}")
+        s.step("Take the square root of both sides; both signs are possible.", rf"{f} = \pm {_SQRT_TEX[v]}")
+    else:
+        factored = f"{_u_factor(roots[0])}^2" if len(roots) == 1 else f"{_u_factor(roots[0])}{_u_factor(roots[1])}"
+        s.substitute(rf"{_poly_in([A, B, C], 'u')} = 0", text=f"Let $u = {f}$; the equation is quadratic in $u$.")
+        s.step("Factor and solve for $u$.", rf"{factored} = 0 \Rightarrow " + r" \text{ or } ".join(f"u = {_tex(r)}" for r in roots))
+        rejected = [r for r in roots if abs(r) > 1]
+        if rejected:
+            s.step(f"${f}$ is always between $-1$ and $1$, so reject " + ", ".join(f"$u = {_tex(r)}$" for r in rejected) + ".")
+    shown = ", ".join(angle_tex(d, unit) for d in sols)
+    s.step(f"Use the unit circle to find every $x$ with ${interval}$ that gives these values of ${f}$.", rf"x = {shown}")
+    s.answer(solution)
+    return problem, solution, s.done(), forms[1:]
 
 
 # --- 25-31. Rational functions ------------------------------------------------------------------
@@ -1256,12 +1386,117 @@ def _ap_sinusoid_increasing_concave():
     return problem, solution, s.done(), forms[1:]
 
 
+# Oscillation contexts for the interval-behavior items. A midline range of None: h is a displacement from rest
+# (midline h = 0), so "positive/negative" are the exam's words; otherwise the midline is a stated level and the
+# options say "above/below its midline". (letter, scene, what h measures, unit, sign rule, high word, low word,
+# up, down, rest word, midline range, amplitude range, time unit, vibrates many times a second)
+_INTERVAL_CONTEXTS = [
+    ("y", "A small weight hanging from a spring is pulled down and released, and it bobs up and down.",
+     "the weight's distance from its resting position", "centimeters",
+     "A positive value of $y(t)$ means the weight is above its resting position; a negative value means it is below.",
+     "highest", "lowest", "upward", "downward", "resting position", None, (3, 12), "seconds", False),
+    ("x", "A pendulum on a clock swings left and right.", "the pendulum bob's horizontal distance from its resting position",
+     "inches", "A positive value of $x(t)$ means the bob is to the right of its resting position; a negative value means "
+     "it is to the left.", "farthest right", "farthest left", "to the right", "to the left", "resting position", None,
+     (2, 9), "seconds", False),
+    ("d", "A tuning fork is struck, and the tip of one prong vibrates back and forth.",
+     "how far the tip is from its resting position", "millimeters",
+     "A positive value of $d(t)$ means the tip is outward from its resting position; a negative value means it is inward.",
+     "farthest outward", "farthest inward", "outward", "inward", "resting position", None, (2, 4), "seconds", True),
+    ("b", "A buoy floating in a harbor rises and falls as waves pass.", "the buoy's height relative to the calm-water level",
+     "inches", "A positive value of $b(t)$ means the buoy is above the calm-water level; a negative value means it is below.",
+     "highest", "lowest", "upward", "downward", "calm-water level", None, (6, 20), "seconds", False),
+    ("w", "The depth of the water at the end of a dock rises and falls with the tides.", "the depth of the water", "feet",
+     None, "deepest", "shallowest", "rising", "falling", "average depth", (8, 20), (2, 6), "hours", False),
+    ("h", "A point on the tip of a windmill blade moves in a circle as the blade turns.",
+     "the height of the point above the ground", "feet", None, "highest", "lowest", "upward", "downward",
+     "average height", (30, 60), (10, 25), "seconds", False),
+]
+_KEY_TYPE = {0: "max", 1: "mid", 2: "min", 3: "mid"}  # phase index -> the key point there
+_KEY_NAME = {0: "a maximum", 1: "a midline crossing (moving down)", 2: "a minimum", 3: "a midline crossing (moving up)"}
+_LABELS = ["Q", "R", "S", "U"]
+
+
+@pc.pc_sinusoid_features.ap_variant("ap_interval_behavior")
+def _ap_sinusoid_interval_behavior():
+    """AP Q3(C): a sinusoidal context in words, key points labeled in words; the function's sign (or side of the
+    midline) and direction, or its concavity and how its rate of change changes, between two consecutive labels."""
+    (letter, scene, measures, units, sign_rule, high, low, up, down, rest, mid_range, amp_range, time,
+     fast) = random.choice(_INTERVAL_CONTEXTS)
+    amp = random.randint(*amp_range)
+    D = 0 if mid_range is None else random.randint(*mid_range)
+    start = random.randint(0, 3)            # phase at t = 0: 0 max, 1 midline moving down, 2 min, 3 midline moving up
+    if fast:
+        timing = f"The tip completes ${random.choice([128, 256, 320, 440, 512])}$ full cycles each second."
+    else:
+        timing = f"One full cycle takes ${random.randint(2, 12)}$ {time}."
+    if D == 0:
+        size = f"It moves at most ${amp}$ {units} from its {rest}."
+        at_rest = f"at its {rest}"
+    else:
+        size = f"The value of ${letter}$ varies between ${D - amp}$ and ${D + amp}$ {units}."
+        at_rest = f"at its {rest} of ${D}$ {units}"
+    start_text = {0: f"is at its {high} position", 2: f"is at its {low} position",
+                  1: f"is {at_rest} and moving {down}", 3: f"is {at_rest} and moving {up}"}[start]
+    if letter == "w":
+        start_text = {0: "is at its deepest", 2: "is at its shallowest",
+                      1: f"is {at_rest} and falling", 3: f"is {at_rest} and rising"}[start]
+    who = "the water" if letter == "w" else ("the point" if letter == "h" else "it")
+    i = random.randint(0, 2)                # the interval between labels i and i + 1
+    # The labeled points are the first four key points after t = 0 (maxima, minima, midline crossings).
+    phases = [(start + k) % 4 for k in range(1, 5)]
+    descs = {"max": f"${letter}$ reaches a maximum", "min": f"${letter}$ reaches a minimum",
+             "mid": f"the graph of ${letter}$ crosses its midline"}
+    parts = [f"{_LABELS[0]} is the first point after $t = 0$ where {descs[_KEY_TYPE[phases[0]]]}"]
+    parts += [f"{_LABELS[k]} is the next point after {_LABELS[k - 1]} where {descs[_KEY_TYPE[phases[k]]]}"
+              for k in range(1, 4)]
+    p = phases[i]                           # the quarter-period from phase p to phase p + 1
+    above = p in (3, 0)
+    increasing = p in (2, 3)
+    pos, neg = ("positive", "negative") if D == 0 else ("above its midline", "below its midline")
+    side = pos if above else neg
+    trend = "increasing" if increasing else "decreasing"
+    ask_sign = random.random() < 0.5
+    if ask_sign:
+        options = [f"{letter} is {w} and {d}" for w in (pos, neg) for d in ("increasing", "decreasing")]
+        correct = f"{letter} is {side} and {trend}"
+        question = f"which of the following is true about ${letter}$?"
+    else:
+        options = [f"concave {c}, and the rate of change of {letter} is {r}" for c in ("up", "down")
+                   for r in ("increasing", "decreasing")]
+        correct = (f"concave {'down' if above else 'up'}, and the rate of change of {letter} is "
+                   f"{'decreasing' if above else 'increasing'}")
+        question = (f"which of the following describes the concavity of the graph of ${letter}$ and how the rate of "
+                    f"change of ${letter}$ is changing?")
+    forms = accept.choice(correct, options)
+    sign_sentence = f" {sign_rule}" if sign_rule else ""
+    problem = (
+        f"{scene} The sinusoidal function ${letter}$ gives {measures}, in {units}, at time $t$ {time}.{sign_sentence} "
+        f"At time $t = 0$, {who} {start_text}. {size} {timing} On the graph of ${letter}$, "
+        + "; ".join(parts) + f". On the interval between the $t$-coordinates of {_LABELS[i]} and {_LABELS[i + 1]}, "
+        + question
+    )
+    middle = f"${letter} = {D}$"
+    s = Steps()
+    s.step(f"At $t = 0$ the graph is at {_KEY_NAME[start]}. After that, a sinusoid meets its key points in the "
+           "repeating order: maximum, midline (moving down), minimum, midline (moving up).")
+    s.step(f"So {_LABELS[i]} is {_KEY_NAME[p]} and {_LABELS[i + 1]} is {_KEY_NAME[(p + 1) % 4]}.")
+    if ask_sign:
+        s.step(f"Between them the graph is {'above' if above else 'below'} its midline {middle} and moving "
+               f"{'up' if increasing else 'down'}.", rf"{letter}\ \text{{is {side} and {trend}}}")
+    else:
+        s.step(f"A sinusoid is concave {'down' if above else 'up'} where it is {'above' if above else 'below'} its "
+               f"midline {middle}, so there its rate of change is {'decreasing' if above else 'increasing'}.")
+    s.answer(correct)
+    return problem, correct, s.done(), forms[1:]
+
+
 # --- 33-34. Sum, difference and half-angle values -------------------------------------------------
 
 @pc.pc_sum_difference_values.ap_variant("ap_quadrant_difference")
 def _ap_difference_quadrants():
     """cos or sin of alpha - beta, given cos alpha and sin beta with their quadrants."""
-    unit = angle_unit()
+    unit = angle_unit(RADIANS)
     ask = random.choice(["cos", "sin"])
     for _ in range(100):
         qa, qb = random.choice([(2, 4), (2, 3), (3, 4), (4, 2), (3, 2), (2, 1), (1, 4)])
@@ -1291,7 +1526,7 @@ def _ap_difference_quadrants():
 @pc.pc_half_angle_values.ap_variant("ap_half_angle_sign")
 def _ap_half_angle_sign():
     """sin or cos of theta/2 when theta is past Quadrant I: the half-angle's quadrant sets the sign."""
-    unit = angle_unit()
+    unit = angle_unit(RADIANS)
     q = random.choice([2, 3, 4])
     a, b, c = random.choice(_TRIPLES)
     small, big = min(a, b), max(a, b)
@@ -1366,7 +1601,7 @@ def _ap_binomial_estimate():
 @pc.pc_de_moivre.ap_variant("ap_power_part")
 def _ap_de_moivre_part():
     """The real or imaginary part of z^n for z = r(cos t + i sin t) with a non-special angle, calculator active."""
-    unit = angle_unit()
+    unit = angle_unit(RADIANS)
     r = Fraction(random.randint(11, 19), 10)
     rad, T = pc._triangle_angle(10, 80, unit)
     n = random.randint(3, 6)
@@ -1415,7 +1650,7 @@ _IDENTITY_TEMPLATES = [
 @pc.pc_simplify_trig_identity.ap_variant("ap_simplify_then_evaluate")
 def _ap_identity_evaluate():
     """Rewrite an expression as one trig function, then evaluate it from one known value and the quadrant."""
-    unit = angle_unit()
+    unit = angle_unit(RADIANS)
     expr, result, identity, simplified = random.choice(_IDENTITY_TEMPLATES)
     q = random.choice([1, 2, 3, 4])
     sin_x, cos_x = _angle_in(q)
@@ -1440,6 +1675,68 @@ def _ap_identity_evaluate():
     s.substitute(evaluated, text="Evaluate.")
     s.answer(solution)
     return problem, solution, s.done()
+
+
+_REASON_RECIP = r"Use $\frac{1}{\cot x} = \tan x$."
+_REASON_CANCEL = r"Cancel one factor of $\tan x$."
+_REASON_QUOTIENT = r"Use $\frac{\sin x}{\cos x} = \tan x$."
+_REASON_COT = r"Use $\cot x = \frac{1}{\tan x}$ so that only $\tan x$ appears."
+_REASON_TAN_SQ = r"Cancel $\tan x$ from $\tan^2 x$, leaving $\tan x$ in the denominator."
+
+# (expression with the coefficient {c}, sign and power of tan x it reduces to, identity used, the simplification,
+#  the reason for the last rewriting)
+_TAN_TERM_TEMPLATES = [
+    (r"\frac{{{c}}}{{\tan x\,(\csc^2 x - 1)}}", 1, 1, r"\csc^2 x - 1 = \cot^2 x",
+     r"\frac{{{c}}}{{\tan x\cot^2 x}} = \frac{{{c}}}{{\cot x}}", _REASON_RECIP),
+    (r"\frac{{{c}}}{{\tan x\,(1 - \csc^2 x)}}", -1, 1, r"1 - \csc^2 x = -\cot^2 x",
+     r"\frac{{{c}}}{{-\tan x\cot^2 x}} = -\frac{{{c}}}{{\cot x}}", _REASON_RECIP),
+    (r"{c}\tan x\,(\csc^2 x - 1)", 1, -1, r"\csc^2 x - 1 = \cot^2 x", r"{c}\tan x\cot^2 x = {c}\cot x", _REASON_COT),
+    (r"{c}(\sec^2 x - 1)\cot x", 1, 1, r"\sec^2 x - 1 = \tan^2 x", r"{c}\tan^2 x\cot x = \frac{{{c}\tan^2 x}}{{\tan x}}",
+     _REASON_CANCEL),
+    (r"\frac{{{c}(1 - \sec^2 x)}}{{\tan x}}", -1, 1, r"1 - \sec^2 x = -\tan^2 x", r"\frac{{-{c}\tan^2 x}}{{\tan x}}",
+     _REASON_CANCEL),
+    (r"\frac{{{c}\sin x\cos x}}{{1 - \sin^2 x}}", 1, 1, r"1 - \sin^2 x = \cos^2 x",
+     r"\frac{{{c}\sin x\cos x}}{{\cos^2 x}} = \frac{{{c}\sin x}}{{\cos x}}", _REASON_QUOTIENT),
+    (r"\frac{{{c}(1 - \sin^2 x)}}{{\sin x\cos x}}", 1, -1, r"1 - \sin^2 x = \cos^2 x",
+     r"\frac{{{c}\cos^2 x}}{{\sin x\cos x}} = \frac{{{c}\cos x}}{{\sin x}} = {c}\cot x", _REASON_COT),
+    (r"\frac{{{c}\sin x\cos x}}{{\cos^2 x - 1}}", -1, -1, r"\cos^2 x - 1 = -\sin^2 x",
+     r"\frac{{{c}\sin x\cos x}}{{-\sin^2 x}} = -\frac{{{c}\cos x}}{{\sin x}} = -{c}\cot x", _REASON_COT),
+    (r"\frac{{{c}}}{{\cot x\,(\sec^2 x - 1)}}", 1, -1, r"\sec^2 x - 1 = \tan^2 x",
+     r"\frac{{{c}}}{{\cot x\tan^2 x}} = \frac{{{c}}}{{\frac{{1}}{{\tan x}}\tan^2 x}}", _REASON_TAN_SQ),
+    (r"\frac{{{c}\tan x}}{{1 - \sec^2 x}}", -1, -1, r"1 - \sec^2 x = -\tan^2 x",
+     r"\frac{{{c}\tan x}}{{-\tan^2 x}}", _REASON_CANCEL),
+]
+
+
+def _tan_term(c, sign, power):
+    """``6 tan x``, ``-6 tan x``, ``6/tan x`` or ``-6/tan x`` (dropdown text)."""
+    return f"{'-' if sign < 0 else ''}{c}{' tan x' if power > 0 else '/tan x'}"
+
+
+@pc.pc_simplify_trig_identity.ap_variant("ap_single_term_tan")
+def _ap_identity_single_tan():
+    """AP Q4(B)(ii): rewrite an expression with Pythagorean identities as a single term involving tan x (dropdown).
+
+    The options are the answer with its sign and its reciprocal confused, the two errors the identities invite
+    (``1 - csc^2 x`` is ``-cot^2 x``; ``cot x`` is ``1/tan x``)."""
+    expr, sign, power, identity, simplified, finish = random.choice(_TAN_TERM_TEMPLATES)
+    c = random.randint(2, 9)
+    options = [_tan_term(c, sg, pw) for pw in (1, -1) for sg in (1, -1)]
+    correct = _tan_term(c, sign, power)
+    forms = accept.choice(correct, options)
+    letter = random.choice(["f", "g", "h"])
+    problem = (
+        f"Let ${letter}(x) = {expr.format(c=c)}$ for all $x$ in the domain of ${letter}$. Which of the following is "
+        f"${letter}(x)$ rewritten as a single term involving " + r"$\tan x$" + ", with no other trigonometric functions?"
+    )
+    neg = "-" if sign < 0 else ""
+    result = rf"{neg}{c}\tan x" if power > 0 else rf"{neg}\frac{{{c}}}{{\tan x}}"
+    s = Steps()
+    s.formula("A Pythagorean identity", identity)
+    s.step("Substitute it and simplify.", rf"{letter}(x) = {simplified.format(c=c)}")
+    s.step(finish, rf"{letter}(x) = {result}")
+    s.answer(correct)
+    return problem, correct, s.done(), forms[1:]
 
 
 # --- 38. Recursive sequences -----------------------------------------------------------------------

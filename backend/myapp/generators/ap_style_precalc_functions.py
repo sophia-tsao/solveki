@@ -12,7 +12,7 @@ import random
 from fractions import Fraction
 
 from . import _accept as accept
-from ._angles import DEGREES, RADIANS, angle_tex, angle_unit, pi_tex
+from ._angles import RADIANS, angle_tex, angle_unit, pi_tex
 from ._format import frac_from, num
 from ._steps import Steps, paren
 from . import ap_precalc_functions as fn, ap_precalc_matrices as mx, ap_precalc_trig as tr
@@ -372,6 +372,48 @@ def _ap_quadratic_average_rate():
     s.step("Evaluate the model at both ends of the interval.", rf"{f}({t1}) = {y1}, \quad {f}({t2}) = {y2}")
     s.step("Divide the change in output by the change in input.", rf"\frac{{{y2} - {paren(y1)}}}{{{t2} - {t1}}} = {solution}")
     s.answer(solution)
+    return problem, solution, s.done()
+
+
+@fn.pc_quadratic_model_predict.ap_variant("ap_secant_estimate")
+def _ap_quadratic_secant_estimate():
+    """AP Q2(B)(i)(ii): from three data values, the average rate of change over the whole data interval (the secant
+    line through the first and last points) estimates the quantity at an intermediate time."""
+    context, f, v, sign = random.choice(fn._QUAD_CONTEXTS)
+    for _ in range(200):
+        t0 = random.randint(0, 3)
+        t2 = t0 + random.randint(4, 10)
+        t1 = random.randint(t0 + 1, t2 - 1)
+        target = random.choice([t for t in range(t0 + 1, t2) if t != t1])
+        a = random.randint(1, 3) * (sign or random.choice([1, -1]))
+        b = random.randint(-12, 12)
+        c = random.randint(0, 40)
+        # Data only roughly follow a model, so nudge the values off the exact quadratic.
+        ys = [a * t * t + b * t + c + random.randint(-3, 3) for t in (t0, t1, t2)]
+        if min(ys) >= 1 and ys[2] != ys[0]:
+            break
+    else:
+        t0, t1, t2, target, ys = 0, 2, 4, 3, [5, 9, 21]
+    y0, y1, y2 = ys
+    rate = Fraction(y2 - y0, t2 - t0)
+    estimate = y0 + rate * (target - t0)
+    problem = (
+        f"{context} is modeled by a quadratic function ${f}({v})$. The table gives three data values. "
+        f"${fn._table([t0, t1, t2], ys, v, f'{f}({v})')}$ Use the average rate of change of ${f}$ over the interval "
+        f"${t0} \\le {v} \\le {t2}$, found from the data, to estimate ${f}({target})$. That is, use the line through the "
+        f"first and last data points, not the quadratic model. If your answer is not an integer, round it to the nearest "
+        f"thousandth."
+    )
+    solution = num(estimate)
+    s = Steps()
+    s.step(f"The average rate of change over ${t0} \\le {v} \\le {t2}$ uses the first and last data values.",
+           rf"\frac{{{f}({t2}) - {f}({t0})}}{{{t2} - {t0}}} = \frac{{{y2} - {y0}}}{{{t2 - t0}}} = {_tex(rate)}")
+    shift = v if t0 == 0 else f"({v} - {t0})"
+    s.step(f"The secant line through $({t0}, {y0})$ with this slope is the estimate.",
+           rf"{f}({v}) \approx {y0} + {paren(_tex(rate))}{shift}")
+    s.substitute(rf"{f}({target}) \approx {y0} + {paren(_tex(rate))}({target - t0}) = {_tex(estimate)}",
+                 text=f"Substitute ${v} = {target}$.")
+    s.answer(solution, lead="The answer is" if Fraction(solution) == estimate else _ROUNDED)
     return problem, solution, s.done()
 
 
@@ -780,6 +822,112 @@ def _ap_sinusoidal_max_min():
     return problem, solution, s.done()
 
 
+# Contexts for "find the constants" items. Rotations state a period ("one full rotation every T seconds"),
+# vibrations a frequency ("N times per second"). (letter, scene, the object, what h measures, units, kind,
+# phrase for its center/rest level, sign rule or None, up word, down word)
+_CONSTANT_CONTEXTS = [
+    ("h", "A windmill's blades turn at a constant rate.", "a point on the tip of one blade",
+     "the height of the point above the ground", "feet", "rotation", "level with the hub", None, "upward", "downward"),
+    ("p", "A riverboat is pushed by a paddle wheel that turns at a constant rate; the bottom of the wheel is under water.",
+     "the tip of one paddle", "the height of the paddle tip above the water's surface", "feet", "rotation",
+     "level with the wheel's axle", "Negative values of $p(t)$ mean the tip is below the surface.", "upward", "downward"),
+    ("s", "The cone of a loudspeaker vibrates back and forth while it plays a steady tone.", "the center of the cone",
+     "how far the center of the cone is from its resting position", "millimeters", "vibration", "at its resting position",
+     "Positive values of $s(t)$ mean the cone is forward of its resting position; negative values mean it is behind it.",
+     "forward", "backward"),
+    ("w", "A hummingbird hovers in place, beating its wings up and down.", "the tip of one wing",
+     "the height of the wingtip relative to its level position", "centimeters", "vibration", "at its level position",
+     "Positive values of $w(t)$ mean the wingtip is above its level position; negative values mean it is below.",
+     "upward", "downward"),
+]
+
+
+@tr.pc_sinusoidal_model.ap_variant("ap_find_constants")
+def _ap_sinusoidal_find_constants():
+    """AP Q3(B): a periodic motion described in words; one constant of h(t) = a sin(b(t + c)) + d, given exactly."""
+    letter, scene, thing, measures, units, kind, center, sign_rule, up, down = random.choice(_CONSTANT_CONTEXTS)
+    if kind == "rotation":
+        radius = random.randint(6, 10) if letter == "p" else random.randint(10, 25)
+        mid = random.randint(2, 5) if letter == "p" else random.randint(30, 60)
+        period = random.choice([3, 4, 5, 6, 8, 9, 10, 12, 15, 20])
+        b = Fraction(2, period)                 # b / pi
+        timing = f"The wheel makes one full rotation every ${period}$ seconds." if letter == "p" else \
+            f"Each blade makes one full rotation every ${period}$ seconds."
+        size = (f"{measures[0].upper()}{measures[1:]} is greatest at ${mid + radius}$ {units} and least at "
+                f"${mid - radius}$ {units}.")
+        ask = random.choice(["b", "b", "d", "a"])
+    else:
+        radius = random.randint(2, 9)
+        mid = 0
+        freq = random.choice([40, 50, 60, 75, 80]) if letter == "w" else random.choice([50, 60, 100, 120, 150, 200, 250])
+        b = Fraction(2 * freq)
+        timing = f"This motion repeats ${freq}$ times per second."
+        size = f"At its farthest, {thing} is ${radius}$ {units} from its {'resting' if letter == 's' else 'level'} position."
+        ask = random.choice(["b", "b", "a"])
+    if ask == "a":
+        start = random.choice([1, 3])
+    else:
+        start = random.randint(0, 3)
+    start_text = {0: "at its highest point" if up == "upward" else "at its farthest forward position",
+                  2: "at its lowest point" if up == "upward" else "at its farthest backward position",
+                  1: f"{center} and moving {down}", 3: f"{center} and moving {up}"}[start]
+    sign_sentence = f" {sign_rule}" if sign_rule else ""
+    form = rf"{letter}(t) = a\sin(b(t + c)) + d"
+    if ask == "b":
+        where = "where $a$, $b$, $c$ and $d$ are constants and $b > 0$"
+        question = "What is the value of $b$? Give an exact answer in terms of pi."
+    elif ask == "d":
+        where = "where $a$, $b$, $c$ and $d$ are constants and $b > 0$"
+        question = "What is the value of $d$?"
+    else:
+        where = "where $a$, $b$ and $d$ are constants, $b > 0$, and $c = 0$"
+        question = "What is the value of $a$?"
+    problem = (
+        f"{scene} At time $t = 0$ seconds, {thing} is {start_text}. {size} {timing} The sinusoidal function ${letter}$ "
+        f"models {measures}, in {units}, as a function of time $t$ in seconds.{sign_sentence} The function can be written "
+        f"as ${form}$, {where}. {question}"
+    )
+    high, low = mid + radius, mid - radius
+    s = Steps()
+    if ask == "b":
+        b_tex = pi_tex(b)
+        if kind == "rotation":
+            s.step("One full rotation is one period.", rf"\text{{period}} = {period}")
+            s.step(r"For $\sin(b(t + c))$ the period is $\frac{2\pi}{b}$, so $b = \frac{2\pi}{\text{period}}$.",
+                   rf"b = \frac{{2\pi}}{{{period}}}" + ("" if period % 2 else f" = {b_tex}"))
+        else:
+            s.step(f"The motion repeats ${freq}$ times per second, so one period lasts $\\frac{{1}}{{{freq}}}$ second.",
+                   rf"\text{{period}} = \frac{{1}}{{{freq}}}")
+            s.step(r"For $\sin(b(t + c))$ the period is $\frac{2\pi}{b}$, so $b = \frac{2\pi}{\text{period}}$.",
+                   rf"b = 2\pi \cdot {freq} = {b_tex}")
+        solution = _pi_answer(b)
+        alternatives = [solution.replace("pi", "π"), *accept.exact(float(b) * math.pi)]
+    elif ask == "d":
+        s.step("The midline is halfway between the greatest and least values.",
+               rf"d = \frac{{{high} + {paren(low)}}}{{2}} = {mid}")
+        solution = str(mid)
+        alternatives = []
+    else:
+        a = radius if start == 3 else -radius
+        s.step("The amplitude is half the distance between the greatest and least values.",
+               rf"|a| = \frac{{{high} - {paren(low)}}}{{2}} = {radius}")
+        s.step(f"With $c = 0$, ${letter}(0) = d$, the midline value, and $a\\sin(bt)$ starts out "
+               f"{'increasing' if a > 0 else 'decreasing'} exactly when $a$ is {'positive' if a > 0 else 'negative'}. "
+               f"At $t = 0$, {thing} is moving {up if start == 3 else down}, so ${letter}$ is "
+               f"{'increasing' if a > 0 else 'decreasing'}.", rf"a = {a}")
+        solution = str(a)
+        alternatives = []
+    s.answer(solution)
+    return problem, solution, s.done(), alternatives
+
+
+def _pi_answer(fr):
+    """A positive multiple of pi as typeable text: ``pi/2``, ``2pi/3``, ``300pi``."""
+    fr = Fraction(fr)
+    top = "pi" if fr.numerator == 1 else f"{fr.numerator}pi"
+    return top if fr.denominator == 1 else f"{top}/{fr.denominator}"
+
+
 @tr.pc_sinusoid_transformations.ap_variant("ap_table_transformed")
 def _ap_sinusoid_from_table():
     """AP 3.6: f's period and range read from a table, then g(x) = A f(Bx) + K's period, maximum or minimum."""
@@ -822,7 +970,7 @@ def _ap_sinusoid_from_table():
 @tr.pc_tangent_features.ap_variant("ap_tangent_behavior")
 def _ap_tangent_behavior():
     """AP 3.8: direction and concavity of A tan(B(theta - h)) + K between a center and an asymptote."""
-    unit = angle_unit(DEGREES)
+    unit = angle_unit(RADIANS)
     at = lambda deg: angle_tex(deg, unit)  # noqa: E731
     A = _nonzero(-4, 4)
     B = random.choice([1, 2, 3])

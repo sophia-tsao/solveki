@@ -5,7 +5,6 @@ independently (brute force, numeric root-finding, exact Fraction arithmetic or
 Lagrange interpolation) and checks the served solution, over 2000 seeded
 samples. Trig variants that serve either angle unit are also checked in radians.
 """
-import cmath
 import math
 import random
 import re
@@ -685,6 +684,69 @@ class VectorAverageVelocity(_Base):
             i, j = ts.index(t1), ts.index(t2)
             want = (Fraction(xs[j] - xs[i], t2 - t1), Fraction(ys[j] - ys[i], t2 - t1))
             self.assertEqual(solution, f"({want[0]}, {want[1]})", problem)
+
+
+# ------------------------------ round 2: exam formats ------------------------------
+
+class SinusoidalFindConstants(_Base):
+    name, variant = "pc_sinusoidal_model", "ap_find_constants"
+
+    def test(self):
+        from myapp.answers import answer_matches
+
+        gen = LOCAL_GENERATORS[self.name]
+        random.seed(0)
+        asked = set()
+        for _ in range(SAMPLES):
+            problem, solution, _steps, alts = gen(variant=self.variant)
+            m = re.search(r"greatest at \$(-?\d+)\$ [a-z]+ and least at \$(-?\d+)\$", problem)
+            if m:
+                high, low = int(m[1]), int(m[2])
+            else:
+                r = int(self.search(r"At its farthest, [a-z ]+ is \$(\d+)\$", problem)[1])
+                high, low = r, -r
+            m = re.search(r"repeats \$(\d+)\$ times per second", problem)
+            period = 1 / int(m[1]) if m else int(self.search(r"one full rotation every \$(\d+)\$ seconds", problem)[1])
+            ask = self.search(r"What is the value of \$([abd])\$\?", problem)[1]
+            asked.add(ask)
+            if ask == "b":
+                # sin(b(t + c)) repeats when b * period = 2pi.
+                want = 2 * math.pi / period
+                m = re.fullmatch(r"(\d*)pi(?:/(\d+))?", solution)
+                self.assertIsNotNone(m, solution)
+                self.assertAlmostEqual(int(m[1] or 1) * math.pi / int(m[2] or 1), want, delta=1e-9, msg=problem)
+                for typed in (f"{want:.3f}", solution.replace("pi", "π")):
+                    self.assertTrue(any(answer_matches(typed, alt) for alt in [solution, *alts]), (typed, problem))
+            elif ask == "d":
+                self.assertEqual(Fraction(solution), Fraction(high + low, 2), problem)
+            else:
+                self.assertIn("c = 0", problem)
+                moving_up = re.search(r"moving (upward|forward)", problem) is not None
+                self.assertTrue(moving_up or re.search(r"moving (downward|backward)", problem), problem)
+                # With c = 0 the model is a sin(bt) + d: h(0) = d is the midline, and h'(0) = ab has a's sign.
+                a = int(solution)
+                d = (high + low) / 2
+                b = 2 * math.pi / period
+                h = lambda t: a * math.sin(b * t) + d  # noqa: E731
+                self.assertAlmostEqual(max(h(period * k / 400) for k in range(400)), high, delta=1e-6, msg=problem)
+                self.assertAlmostEqual(min(h(period * k / 400) for k in range(400)), low, delta=1e-6, msg=problem)
+                self.assertEqual(h(period / 1000) > d, moving_up, problem)
+        self.assertEqual(asked, {"a", "b", "d"})
+
+
+class QuadraticSecantEstimate(_Base):
+    name, variant = "pc_quadratic_model_predict", "ap_secant_estimate"
+
+    def test(self):
+        for problem, solution in self.samples():
+            ts, vs = (list(map(int, row)) for row in table_rows(problem))
+            lo, hi = map(int, self.search(r"interval \$" + INT + r" \\le [a-z] \\le " + INT, problem).groups())
+            target = int(self.search(r"to estimate \$[A-Za-z]\((\d+)\)\$", problem)[1])
+            self.assertEqual((lo, hi), (ts[0], ts[-1]), problem)
+            self.assertTrue(lo < target < hi and target not in ts, problem)
+            # The secant line through the first and last data points, evaluated at the target time.
+            want = vs[0] + Fraction(vs[-1] - vs[0], ts[-1] - ts[0]) * (target - ts[0])
+            self.close(solution, want, problem)
 
 
 # ------------------------------ word answers are dropdowns ------------------------------
