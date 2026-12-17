@@ -2,6 +2,7 @@ import calendar as _calendar
 import datetime
 import logging
 
+from django.db.models import prefetch_related_objects
 from django.http import JsonResponse
 from django.views.decorators.http import require_http_methods
 
@@ -32,7 +33,7 @@ def _topic_stats(topic, review, due_date):
     return {
         "id": topic.id,
         "topic_name": topic.topic_name,
-        "course_name": topic.course.course_name if topic.course else None,
+        "course_name": home.course_name if (home := topic.home_course) else None,
         "repetitions": repetitions,
         "ease": round(ease, 2),
         "interval": interval,
@@ -62,7 +63,7 @@ def view_dashboard(request):
 
     selected_topics = list(
         Topic.objects.filter(selections__user=request.user)
-        .select_related("course")
+        .prefetch_related("courses")
         .distinct()
     )
     due = _effective_due_dates(request.user, selected_topics, today)
@@ -79,6 +80,7 @@ def view_dashboard(request):
     # agrees with what the practice page will actually serve.
     limit = Settings.load(request.user).questions_per_day
     ordered = _ordered_topics(request.user, today)[:limit]
+    prefetch_related_objects(ordered, "courses")
     up_due = _effective_due_dates(request.user, ordered, today)
     up_reviews = {
         r.topic_id: r

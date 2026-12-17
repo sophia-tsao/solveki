@@ -2,7 +2,10 @@
 
 Solveki is a math practice web app. It serves an endless deck of auto-generated
 math problems organized into courses and topics, checks answers, and lets each
-signed-in user pick which topics they want to practice. Everyone chooses a role
+signed-in user pick which topics they want to practice. Courses run from Grade 1
+to AP Calculus, plus **SAT Math** and **ACT Math** test-prep courses that
+reuse the curriculum's topics, grouped into each exam's content areas, so a
+topic shared by two courses has one practice history. Everyone chooses a role
 once at sign-up — **student** or **teacher** — which decides what they see.
 
 Practice is scheduled with spaced repetition: each answer grades the underlying

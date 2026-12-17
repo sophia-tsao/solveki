@@ -6,21 +6,55 @@ from django.conf import settings as django_settings
 class Course(models.Model):
     course_name = models.CharField()
     grade_level = models.IntegerField()
+    # A test-prep course (SAT Math, ACT Math) rather than a year of the regular
+    # curriculum. Its topics are borrowed from the curriculum courses, so it
+    # never counts as a topic's home course, and the diagnostic (which places a
+    # student by school year) leaves it out.
+    is_exam_prep = models.BooleanField(default=False, db_default=False)
 
     def __str__(self):
         return self.course_name
 
 class Topic(models.Model):
     topic_name = models.CharField()
-    course = models.ForeignKey('Course', blank=True, null=True, on_delete=models.SET_NULL, related_name="topics")
+    # Every course that lists this topic. A topic usually belongs to one
+    # curriculum course and can also appear in any number of test-prep courses
+    # (SAT/ACT), which reuse the curriculum's topics rather than copying them,
+    # so a student's SM-2 progress on a topic is shared across all of them.
+    courses = models.ManyToManyField('Course', blank=True, related_name="topics")
+    # The one-course column `courses` replaced (migration 0034), kept for one
+    # release so the previous revision, which still reads `course_id` while a
+    # deploy is migrating, keeps working. Nothing reads it any more; drop it in
+    # a later migration. Don't use it: a topic's courses are `courses`.
+    legacy_course = models.ForeignKey(
+        'Course', blank=True, null=True, on_delete=models.SET_NULL,
+        related_name="+", db_column="course_id",
+    )
     generator_name = models.CharField(blank=True, null=True)
     # The practice card's "Learn more" link: a video or resource that teaches the
     # topic. Admin-editable; seed_topics only fills it while blank (defaults in
     # learn_more.py), so an admin's choice survives reseeding. Blank = no link.
     learn_more_url = models.URLField(max_length=500, blank=True, default="")
 
+    @property
+    def home_course(self):
+        """The one course to show a topic under when only one fits (dashboard
+        cards, teacher reports, the admin): its curriculum course, or a
+        test-prep course if that's all it has. None for an unlinked topic.
+
+        Reads ``self.courses.all()``, so prefetch ``courses`` when calling this
+        over many topics.
+        """
+        return home_course_of(self.courses.all())
+
     def __str__(self):
         return self.topic_name
+
+
+def home_course_of(courses):
+    """Pick a topic's home course from its courses (see ``Topic.home_course``):
+    curriculum courses first, then the lowest grade, then the oldest."""
+    return min(courses, key=lambda c: (c.is_exam_prep, c.grade_level, c.id), default=None)
 
 class UserTopicSelection(models.Model):
     """Records that a given user has selected a given topic.

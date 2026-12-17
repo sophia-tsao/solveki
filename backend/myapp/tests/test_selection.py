@@ -108,6 +108,77 @@ class ViewTopicsTests(TestCase):
         self.assertEqual(by_id[self.linear.id]["selection_status"], "unselected")
 
 
+class SharedTopicTests(TestCase):
+    """A topic in several courses (e.g. Algebra I and SAT Math) is one topic:
+    listed under each course, selected once for all of them."""
+
+    def setUp(self):
+        self.client = Client()
+        self.user = make_user()
+        self.client.force_login(self.user)
+        self.algebra = make_course(course_name="Algebra I", grade_level=9)
+        self.sat = make_course(course_name="SAT Math", grade_level=11, is_exam_prep=True)
+        self.factoring = make_topic(self.algebra, topic_name="Factoring Quadratic")
+        self.factoring.courses.add(self.sat)
+        self.percent = make_topic(None, topic_name="Percent Increase or Decrease")
+        self.percent.courses.add(self.sat)
+
+    def _topics(self):
+        return self.client.get("/topics/").json()["topics"]
+
+    def test_all_topics_lists_a_shared_topic_once_per_course(self):
+        rows = [(t["id"], t["course_id"]) for t in self._topics()]
+        self.assertEqual(sorted(rows), sorted([
+            (self.factoring.id, self.algebra.id),
+            (self.factoring.id, self.sat.id),
+            (self.percent.id, self.sat.id),
+        ]))
+
+    def test_each_listing_carries_that_courses_unit(self):
+        units = {t["course_id"]: t["unit_key"] for t in self._topics()
+                 if t["id"] == self.factoring.id}
+        self.assertEqual(units, {self.algebra.id: "alg1-u3", self.sat.id: "sat-u2"})
+
+    def test_course_topics_report_the_requested_course(self):
+        data = self.client.get(f"/courses/{self.sat.id}/topics").json()["topics"]
+        self.assertEqual({t["id"] for t in data}, {self.factoring.id, self.percent.id})
+        self.assertEqual({t["course_id"] for t in data}, {self.sat.id})
+        self.assertEqual(
+            [t["unit_name"] for t in data],
+            ["Advanced Math", "Problem-Solving and Data Analysis"],
+        )
+
+    def test_selecting_it_in_one_course_selects_it_in_every_course(self):
+        self.client.patch(
+            f"/topics/{self.factoring.id}/select",
+            data=json.dumps({"is_selected": True}), content_type="application/json",
+        )
+        self.assertEqual(
+            {t["selection_status"] for t in self._topics() if t["id"] == self.factoring.id},
+            {"selected"},
+        )
+        courses = {c["id"]: c for c in self.client.get("/courses/").json()["courses"]}
+        self.assertEqual(courses[self.algebra.id]["topic_selection_status"], "all")
+        self.assertEqual(courses[self.sat.id]["topic_selection_status"], "partial")
+
+    def test_selecting_a_test_prep_course_selects_its_shared_topics_once(self):
+        self.client.patch(
+            f"/courses/{self.sat.id}/select",
+            data=json.dumps({"is_selected": True}), content_type="application/json",
+        )
+        self.assertEqual(
+            sorted(UserTopicSelection.objects.filter(user=self.user).values_list("topic_id", flat=True)),
+            sorted([self.factoring.id, self.percent.id]),
+        )
+        courses = {c["id"]: c for c in self.client.get("/courses/").json()["courses"]}
+        self.assertEqual(courses[self.algebra.id]["topic_selection_status"], "all")
+
+    def test_courses_report_whether_they_are_test_prep(self):
+        courses = {c["id"]: c for c in self.client.get("/courses/").json()["courses"]}
+        self.assertTrue(courses[self.sat.id]["is_exam_prep"])
+        self.assertFalse(courses[self.algebra.id]["is_exam_prep"])
+
+
 class ToggleTopicTests(TestCase):
     def setUp(self):
         self.client = Client()

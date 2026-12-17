@@ -209,9 +209,10 @@ def _serialize_assignment(assignment, include_topics=True):
             {
                 "topic_id": at.topic_id,
                 "topic_name": at.topic.topic_name,
-                "course_id": at.topic.course_id,
+                "course_id": home.id if (home := at.topic.home_course) else None,
             }
-            for at in assignment.assignment_topics.select_related("topic").order_by("id")
+            for at in assignment.assignment_topics.select_related("topic")
+            .prefetch_related("topic__courses").order_by("id")
         ]
         data["classes"] = [
             {

@@ -1,4 +1,5 @@
 from django.core.management.base import BaseCommand
+from myapp.diagnostic_config import units_for_course
 from myapp.models import Course, Topic
 
 CURRICULUM = [
@@ -427,6 +428,18 @@ CURRICULUM = [
     ]),
 ]
 
+# Test-prep courses. They have no topics of their own: each lists topics from
+# CURRICULUM above (a topic can belong to several courses), so a student's
+# progress on, say, "Factoring Quadratic" is the same whether they practice it
+# from Algebra I or SAT Math. Same (name, grade, topics) shape as CURRICULUM;
+# grade 11 is when most students take these exams. The topic lists live in
+# diagnostic_config.COURSE_UNITS, grouped into the exams' content domains, so
+# each course's topics and units can't drift apart.
+EXAM_PREP_COURSES = [
+    (name, 11, [topic for unit in units_for_course(name) for topic in unit["topics"]])
+    for name in ("SAT Math", "ACT Math")
+]
+
 
 class Command(BaseCommand):
     help = "Seed Course objects and link existing Topics to their courses"
@@ -436,26 +449,27 @@ class Command(BaseCommand):
         topics_linked = 0
         topics_missing = []
 
-        for course_name, grade_level, topic_names in CURRICULUM:
+        courses = [(c, False) for c in CURRICULUM] + [(c, True) for c in EXAM_PREP_COURSES]
+        for (course_name, grade_level, topic_names), is_exam_prep in courses:
             course, created = Course.objects.get_or_create(
                 course_name=course_name,
-                defaults={"grade_level": grade_level},
+                defaults={"grade_level": grade_level, "is_exam_prep": is_exam_prep},
             )
             if created:
                 courses_created += 1
 
-            for name in topic_names:
-                try:
-                    topic = Topic.objects.get(topic_name=name)
-                    topic.course = course
-                    topic.save()
-                    topics_linked += 1
-                except Topic.DoesNotExist:
-                    topics_missing.append(name)
+            found = list(Topic.objects.filter(topic_name__in=topic_names))
+            found_names = {t.topic_name for t in found}
+            topics_missing.extend(n for n in topic_names if n not in found_names)
+            # The lists above are the source of truth for each course's topics,
+            # so set() also unlinks a topic that has since moved to another
+            # course (what reassigning the old one-course foreign key did).
+            course.topics.set(found)
+            topics_linked += len(found)
 
         self.stdout.write(
             self.style.SUCCESS(
-                f"Done: {courses_created} course(s) created, {topics_linked} topic(s) linked."
+                f"Done: {courses_created} course(s) created, {topics_linked} topic link(s) set."
             )
         )
         if topics_missing:

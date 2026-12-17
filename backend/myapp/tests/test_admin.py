@@ -28,7 +28,7 @@ class TopicAdminLearnMoreTests(TestCase):
     def post_link(self, url):
         return self.client.post(self.change_url, {
             "topic_name": self.topic.topic_name,
-            "course": self.topic.course_id,
+            "courses": [c.id for c in self.topic.courses.all()],
             "generator_name": self.topic.generator_name,
             "learn_more_url": url,
         })

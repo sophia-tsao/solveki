@@ -81,7 +81,7 @@ def struggled_topics(student_ids, topic_ids=None, since=None, limit=3):
         records = records.filter(date__gte=since)
     missed = ~Q(outcome="correct_first")
     rows = (
-        records.values("topic_id", "topic__topic_name", "topic__course__course_name")
+        records.values("topic_id", "topic__topic_name")
         .annotate(
             answers=Count("id"),
             misses=Count("id", filter=missed),
@@ -89,17 +89,23 @@ def struggled_topics(student_ids, topic_ids=None, since=None, limit=3):
         )
         .filter(misses__gt=0)
     )
-    ranked = sorted(rows, key=lambda r: (-r["misses"] / r["answers"], -r["answers"], r["topic_id"]))
+    ranked = sorted(rows, key=lambda r: (-r["misses"] / r["answers"], -r["answers"], r["topic_id"]))[:limit]
+    # A topic can be in several courses; label it with its home course.
+    homes = {
+        t.id: t.home_course
+        for t in Topic.objects.filter(id__in=[r["topic_id"] for r in ranked])
+        .prefetch_related("courses")
+    }
     return [
         {
             "topic_id": r["topic_id"],
             "topic_name": r["topic__topic_name"],
-            "course_name": r["topic__course__course_name"] or "",
+            "course_name": home.course_name if (home := homes.get(r["topic_id"])) else "",
             "answers": r["answers"],
             "accuracy": round((r["answers"] - r["misses"]) / r["answers"] * 100),
             "students": r["students"],
         }
-        for r in ranked[:limit]
+        for r in ranked
     ]
 
 

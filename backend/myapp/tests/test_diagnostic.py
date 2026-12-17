@@ -29,7 +29,7 @@ from myapp.diagnostic_config import (
     units_for_course,
 )
 from myapp.generators._format import num
-from myapp.management.commands.seed_courses import CURRICULUM
+from myapp.management.commands.seed_courses import CURRICULUM, EXAM_PREP_COURSES
 from .factories import make_user, make_course, make_topic
 
 
@@ -157,7 +157,7 @@ class UnitTaxonomyTests(SimpleTestCase):
     def test_every_curriculum_topic_lands_in_exactly_one_unit(self):
         # The taxonomy must stay in lockstep with the seeded curriculum: every
         # topic of every course belongs to exactly one unit, with no strays.
-        for course_name, _grade, topic_names in CURRICULUM:
+        for course_name, _grade, topic_names in CURRICULUM + EXAM_PREP_COURSES:
             units = COURSE_UNITS.get(course_name)
             self.assertIsNotNone(units, f"{course_name} has no authored units")
             unit_topics = [t for u in units for t in u["topics"]]
@@ -274,6 +274,14 @@ class DiagnosticConfigTests(TestCase):
         self.assertLess(names.index("Pre-Calculus"), names.index("AP Calculus"))
         self.assertLess(names.index("Statistical Reasoning"), names.index("Pre-Calculus"))
 
+    def test_test_prep_courses_are_not_offered(self):
+        # The diagnostic places a student by school course; SAT/ACT prep isn't one.
+        sat = make_course(course_name="SAT Math", grade_level=11, is_exam_prep=True)
+        sat.topics.add(*self.courses["Grade 8"].topics.all())
+        data = self.client.get("/diagnostic/config/").json()
+        self.assertNotIn("SAT Math", [c["course_name"] for c in data["courses"]])
+        self.assertNotIn(str(sat.id), data["units_by_course"])
+
     def test_requires_auth(self):
         self.client.logout()
         self.assertEqual(self.client.get("/diagnostic/config/").status_code, 401)
@@ -381,13 +389,13 @@ class DiagnosticSubmitTests(TestCase):
         )
 
     def _selected_course_names(self):
-        rows = UserTopicSelection.objects.filter(user=self.user).select_related("topic__course")
-        return {r.topic.course.course_name for r in rows}
+        rows = UserTopicSelection.objects.filter(user=self.user).prefetch_related("topic__courses")
+        return {c.course_name for r in rows for c in r.topic.courses.all()}
 
     def _selected_in(self, course):
         return set(
             UserTopicSelection.objects
-            .filter(user=self.user, topic__course=course)
+            .filter(user=self.user, topic__courses=course)
             .values_list("topic__topic_name", flat=True)
         )
 
@@ -420,10 +428,20 @@ class DiagnosticSubmitTests(TestCase):
         self._submit(body)
         g7 = self.courses["Grade 7"]
         self.assertEqual(
-            UserTopicSelection.objects.filter(user=self.user, topic__course=g7).count(),
+            UserTopicSelection.objects.filter(user=self.user, topic__courses=g7).count(),
             g7.topics.count(),
         )
         self.assertEqual(self._selected_in(self.courses["Grade 6"]), set())
+
+    def test_a_test_prep_course_is_never_the_prior_year(self):
+        # ACT Math (grade 7 here, so it would otherwise be the closest course
+        # below Grade 8) isn't a school year, so Grade 7 stays the prior course.
+        act = make_course(course_name="ACT Math", grade_level=7, is_exam_prep=True)
+        make_topic(act, topic_name="Law of Sines")
+        body = {"current_course_id": self.courses["Grade 8"].id, "current_unit_key": "g8-u2"}
+        data = self._submit(body).json()
+        self.assertEqual(data["by_course"], {"Grade 8": 4, "Grade 7": 2})
+        self.assertEqual(self._selected_in(act), set())
 
     def _tid(self, name):
         return next(

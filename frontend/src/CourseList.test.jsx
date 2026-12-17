@@ -211,6 +211,68 @@ describe('CourseList', () => {
     expect(courseCheckbox.indeterminate).toBe(true);
   });
 
+  describe('a topic shared by two courses (SAT Math reuses Algebra topics)', () => {
+    const SHARED_COURSES = [
+      { id: 1, course_name: 'Algebra', grade_level: 8, topic_selection_status: 'none' },
+      { id: 3, course_name: 'SAT Math', grade_level: 11, is_exam_prep: true, topic_selection_status: 'none' },
+    ];
+    // /topics/ lists a shared topic once per course it's in.
+    const SHARED_TOPICS = [
+      { id: 10, topic_name: 'Linear equations', course_id: 1, selection_status: 'unselected' },
+      { id: 11, topic_name: 'Quadratics', course_id: 1, selection_status: 'unselected' },
+      { id: 10, topic_name: 'Linear equations', course_id: 3, selection_status: 'unselected' },
+    ];
+    const serve = (selectOk = true) => apiFetch.mockImplementation((url) => {
+      if (url === '/courses/') return Promise.resolve(jsonResponse({ courses: SHARED_COURSES }));
+      if (url === '/topics/') return Promise.resolve(jsonResponse({ topics: SHARED_TOPICS }));
+      if (url.startsWith('/topics/10/select'))
+        return Promise.resolve(jsonResponse({}, { ok: selectOk, status: selectOk ? 200 : 500 }));
+      return Promise.resolve(jsonResponse({ ok: true }));
+    });
+    const openBoth = async (user) => {
+      renderWithClient(<CourseList />);
+      await screen.findByText('SAT Math');
+      await user.click(screen.getByText('Algebra'));
+      await user.click(screen.getByText('SAT Math'));
+      await waitFor(() => expect(screen.getAllByText('Linear equations')).toHaveLength(2));
+    };
+    const sharedBoxes = () =>
+      screen.getAllByText('Linear equations').map((el) => el.closest('li').querySelector('input'));
+    const courseBox = (name) =>
+      screen.getByText(name).closest('.course-bar-header').querySelector('input');
+
+    it('labels the test-prep course instead of showing a grade', async () => {
+      serve();
+      renderWithClient(<CourseList />);
+      await screen.findByText('SAT Math');
+      expect(screen.getByText('Test prep')).toBeInTheDocument();
+      expect(screen.getByText('Grade 8')).toBeInTheDocument();
+      expect(screen.queryByText('Grade 11')).not.toBeInTheDocument();
+    });
+
+    it('selecting it in one course checks it in both, and updates both headers', async () => {
+      serve();
+      const user = userEvent.setup();
+      await openBoth(user);
+      // Click it under SAT Math (the second listing).
+      await user.click(sharedBoxes()[1]);
+      sharedBoxes().forEach((box) => expect(box).toBeChecked());
+      expect(courseBox('SAT Math')).toBeChecked(); // its only topic
+      expect(courseBox('Algebra').indeterminate).toBe(true); // 1 of 2
+    });
+
+    it('rolls back both listings when saving fails', async () => {
+      serve(false);
+      const user = userEvent.setup();
+      await openBoth(user);
+      await user.click(sharedBoxes()[0]);
+      await screen.findByText(/Error: HTTP error! Status: 500/);
+      sharedBoxes().forEach((box) => expect(box).not.toBeChecked());
+      expect(courseBox('SAT Math')).not.toBeChecked();
+      expect(courseBox('Algebra').indeterminate).toBe(false);
+    });
+  });
+
   // Leaving the page unmounts CourseList, but the app keeps one query cache for
   // the whole session. These remount under the same client to match that, with
   // a fake server that remembers selections.

@@ -31,24 +31,39 @@ class PrivateUserAdmin(DjangoUserAdmin):
     )
 
 
-class TopicInline(admin.TabularInline):
-    model = Topic
+class CourseTopicInline(admin.TabularInline):
+    # A topic can be in several courses, so the course page edits its links to
+    # topics (the many-to-many table), not the topics themselves.
+    model = Topic.courses.through
     extra = 0
+    autocomplete_fields = ("topic",)
+    verbose_name = "topic"
+    verbose_name_plural = "topics"
 
 
 @admin.register(Course)
 class CourseAdmin(admin.ModelAdmin):
-    inlines = [TopicInline]
+    list_display = ("course_name", "grade_level", "is_exam_prep")
+    list_filter = ("is_exam_prep",)
+    inlines = [CourseTopicInline]
 
 
 # The "Learn more" link is edited here (seed_topics only fills blank links), so
 # it's editable straight from the topic list.
 @admin.register(Topic)
 class TopicAdmin(admin.ModelAdmin):
-    list_display = ("topic_name", "course", "generator_name", "learn_more_url")
+    list_display = ("topic_name", "course_names", "generator_name", "learn_more_url")
     list_editable = ("learn_more_url",)
-    list_filter = ("course",)
+    list_filter = ("courses",)
     search_fields = ("topic_name", "generator_name")
+    filter_horizontal = ("courses",)
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).prefetch_related("courses")
+
+    @admin.display(description="Courses")
+    def course_names(self, obj):
+        return ", ".join(c.course_name for c in obj.courses.all())
 
 
 # Roles are changed from the admin (the /settings/role/ endpoint only lets a
@@ -106,22 +121,25 @@ class ProblemReportAdmin(admin.ModelAdmin):
         "problem_text", "solution_text", "student_answer", "resolved",
     )
     list_editable = ("resolved",)
-    list_filter = ("resolved", "reason", "topic__course", "date")
+    list_filter = ("resolved", "reason", "topic__courses", "date")
     search_fields = (
         "details", "problem", "solution", "user_answer",
         "topic__topic_name", "=user__id",
     )
     date_hierarchy = "created_at"
-    list_select_related = ("topic__course", "user")
+    list_select_related = ("topic", "user")
     readonly_fields = (
         "user", "topic", "course", "reason", "details",
         "problem_text", "solution_text", "steps_text", "student_answer", "date", "created_at",
     )
     fields = readonly_fields + ("resolved",)
 
-    @admin.display(description="Course", ordering="topic__course__course_name")
+    def get_queryset(self, request):
+        return super().get_queryset(request).prefetch_related("topic__courses")
+
+    @admin.display(description="Course")
     def course(self, obj):
-        return obj.topic.course if obj.topic else None
+        return obj.topic.home_course if obj.topic else None
 
     # Problems and solutions are stored with the `$...$` math delimiters the
     # card renders with KaTeX; drop them so "$1+1=$" reads as "1+1=".

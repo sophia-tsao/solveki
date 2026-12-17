@@ -122,6 +122,24 @@ function CourseList({ onStartDiagnostic, userId }) {
   const applyCourseStateFromTopics = (courseID, topics) =>
     patchCourseSelection(courseID, selectionStatusFromTopics(topics));
 
+  // Set topics' selection statuses (a Map of id -> status) everywhere they
+  // show. A topic can be in several courses (SAT Math reuses Algebra I's
+  // topics), and selecting it in one selects it in all of them, so every
+  // loaded course listing it gets the new status and a recomputed header.
+  const applyStatuses = (statuses) => {
+    const changed = {};
+    for (const [courseID, topics] of Object.entries(topicsMap)) {
+      if (!topics.some((t) => statuses.has(t.id))) continue;
+      changed[courseID] = topics.map((t) =>
+        (statuses.has(t.id) ? { ...t, selection_status: statuses.get(t.id) } : t));
+    }
+    setTopicsMap((prev) => ({ ...prev, ...changed }));
+    for (const [courseID, topics] of Object.entries(changed)) {
+      applyCourseStateFromTopics(Number(courseID), topics);
+    }
+    setTopicStatuses(statuses);
+  };
+
   const handleCourseBarClick = async (courseID) => {
     if (expandedCourses.has(courseID)) {
       setExpandedCourses(prev => { const next = new Set(prev); next.delete(courseID); return next; });
@@ -156,12 +174,8 @@ function CourseList({ onStartDiagnostic, userId }) {
     // Flip the UI *before* the request (true optimistic update) so the checkbox
     // reacts instantly; a slow round-trip no longer looks like a dead click and
     // invites a duplicate. Snapshot the prior state to roll back on failure.
-    const prevTopics = topicsMap[courseID];
-    const updatedTopics = prevTopics.map(t =>
-      t.id === topicID ? { ...t, selection_status: newValue ? 'selected' : 'unselected' } : t);
-    setTopicsMap(prev => ({ ...prev, [courseID]: updatedTopics }));
-    applyCourseStateFromTopics(courseID, updatedTopics);
-    setTopicStatuses(statusesOf(updatedTopics));
+    const prevStatus = topicsMap[courseID].find(t => t.id === topicID).selection_status;
+    applyStatuses(new Map([[topicID, newValue ? 'selected' : 'unselected']]));
     setPendingKey(key, true);
     try {
       // Send today so the deck-tail regeneration this triggers targets the
@@ -174,9 +188,7 @@ function CourseList({ onStartDiagnostic, userId }) {
       if (!response.ok) throw new Error(`HTTP error! Status: ${response.status}`);
       log.info(`Topic ${topicID} ${newValue ? 'selected' : 'deselected'}`);
     } catch (err) {
-      setTopicsMap(prev => ({ ...prev, [courseID]: prevTopics })); // roll back
-      applyCourseStateFromTopics(courseID, prevTopics);
-      setTopicStatuses(statusesOf(prevTopics));
+      applyStatuses(new Map([[topicID, prevStatus]])); // roll back
       log.error(`Failed to toggle topic ${topicID}:`, err.message);
       setError(err.message);
     } finally {
@@ -193,12 +205,9 @@ function CourseList({ onStartDiagnostic, userId }) {
     const prevTopics = topicsMap[courseID];
     if (prevTopics) {
       // Teacher-assigned topics stay selected through a course-wide deselect.
-      const updatedTopics = prevTopics.map(t => ({
-        ...t, selection_status: newValue || t.assigned ? 'selected' : 'unselected',
-      }));
-      setTopicsMap(prev => ({ ...prev, [courseID]: updatedTopics }));
-      applyCourseStateFromTopics(courseID, updatedTopics);
-      setTopicStatuses(statusesOf(updatedTopics));
+      applyStatuses(new Map(prevTopics.map(t => [
+        t.id, newValue || t.assigned ? 'selected' : 'unselected',
+      ])));
     } else {
       patchCourseSelection(courseID, newValue ? 'all' : 'none');
     }
@@ -219,10 +228,7 @@ function CourseList({ onStartDiagnostic, userId }) {
       }
     } catch (err) {
       if (prevCourse) patchCourseSelection(courseID, prevCourse.topic_selection_status);
-      if (prevTopics) {
-        setTopicsMap(prev => ({ ...prev, [courseID]: prevTopics })); // roll back
-        setTopicStatuses(statusesOf(prevTopics));
-      }
+      if (prevTopics) applyStatuses(statusesOf(prevTopics)); // roll back
       log.error(`Failed to toggle course ${courseID}:`, err.message);
       setError(err.message);
     } finally {
@@ -293,6 +299,7 @@ function CourseList({ onStartDiagnostic, userId }) {
           id={course.id}
           courseName={course.course_name}
           gradeLevel={course.grade_level}
+          isExamPrep={course.is_exam_prep}
           topics={visibleTopics}
           isOpen={searching || expandedCourses.has(course.id)}
           courseSelection={course.topic_selection_status}
