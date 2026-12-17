@@ -66,7 +66,9 @@ function CourseBar(props) {
       <div className="course-bar-header">
         <div className="course-bar-info">
           <span className="course-bar-name">{props.courseName}</span>
-          <span className="course-bar-grade">Grade {props.gradeLevel}</span>
+          <span className="course-bar-grade">
+            {props.isExamPrep ? 'Test prep' : `Grade ${props.gradeLevel}`}
+          </span>
         </div>
         <div className="course-bar-header-right">
           <input

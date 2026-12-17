@@ -42,11 +42,12 @@ def view_courses(request):
         UserTopicSelection.objects.filter(user=request.user).values_list("topic_id", flat=True)
     )
     courses = []
-    for course in Course.objects.all().prefetch_related("topics"):
+    for course in Course.objects.order_by("id").prefetch_related("topics"):
         courses.append({
             "id": course.id,
             "course_name": course.course_name,
             "grade_level": course.grade_level,
+            "is_exam_prep": course.is_exam_prep,
             "topic_selection_status": _course_selection(course, selected_ids),
         })
     return JsonResponse({"courses": courses})
@@ -59,33 +60,35 @@ def view_topics(request):
     # Every topic across every course, with this user's selection state. Backs
     # the course-search box, which matches on topic names for courses the user
     # hasn't expanded (and so hasn't lazily loaded topics for) yet.
+    #
+    # One row per course a topic is in: a topic shared by Algebra I and SAT Math
+    # is listed under both, each time with that course's id and unit, so the
+    # frontend can group rows by course_id. Its id and selection state are the
+    # same in every row (selection is per topic, not per course).
     selected_ids = set(
         UserTopicSelection.objects.filter(user=request.user).values_list("topic_id", flat=True)
     )
     assigned_ids = _assigned_topic_ids(request.user)
-    # Group by course, then order within a course by its unit taxonomy so topics
-    # read in curriculum unit order rather than insertion (id) order.
-    ordered = sorted(
-        Topic.objects.select_related("course"),
-        key=lambda t: (
-            t.course_id,
-            topic_order_key(t.course.course_name if t.course else "", t.topic_name),
-        ),
-    )
     topics = []
-    for topic in ordered:
-        course_name = topic.course.course_name if topic.course else ""
-        unit = unit_for_topic(course_name, topic.topic_name)
-        topics.append({
-            "id": topic.id,
-            "topic_name": topic.topic_name,
-            "course_id": topic.course_id,
-            "selection_status": "selected" if topic.id in selected_ids else "unselected",
-            # Assigned by a teacher: stays selected, and the student can't deselect it.
-            "assigned": topic.id in assigned_ids,
-            "unit_key": unit["key"] if unit else None,
-            "unit_name": unit["name"] if unit else None,
-        })
+    for course in Course.objects.order_by("id").prefetch_related("topics"):
+        # Within a course, list topics in its unit order rather than insertion
+        # (id) order.
+        ordered = sorted(
+            course.topics.all(),
+            key=lambda t: topic_order_key(course.course_name, t.topic_name),
+        )
+        for topic in ordered:
+            unit = unit_for_topic(course.course_name, topic.topic_name)
+            topics.append({
+                "id": topic.id,
+                "topic_name": topic.topic_name,
+                "course_id": course.id,
+                "selection_status": "selected" if topic.id in selected_ids else "unselected",
+                # Assigned by a teacher: stays selected, and the student can't deselect it.
+                "assigned": topic.id in assigned_ids,
+                "unit_key": unit["key"] if unit else None,
+                "unit_name": unit["name"] if unit else None,
+            })
     return JsonResponse({"topics": topics})
 
 
@@ -111,7 +114,7 @@ def view_course_topics(request, courseID):
         topics.append({
             "id": topic.id,
             "topic_name": topic.topic_name,
-            "course_id": topic.course_id,
+            "course_id": course.id,
             "generator_name": topic.generator_name,
             "selection_status": "selected" if topic.id in selected_ids else "unselected",
             # Assigned by a teacher: stays selected, and the student can't deselect it.

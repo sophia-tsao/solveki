@@ -3,7 +3,7 @@ import logging
 import statistics
 
 from django.contrib.auth import get_user_model
-from django.db.models import Count, Q
+from django.db.models import Count, Q, prefetch_related_objects
 from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
@@ -709,7 +709,7 @@ def student_detail(request, student_id):
 
     today = _client_today(request)
     selected_topics = list(
-        Topic.objects.filter(selections__user=student).select_related("course").distinct()
+        Topic.objects.filter(selections__user=student).prefetch_related("courses").distinct()
     )
     due = _effective_due_dates(student, selected_topics, today)
     reviews = {
@@ -723,6 +723,7 @@ def student_detail(request, student_id):
     # the dashboard exactly so the teacher sees the same progress view.
     limit = Settings.load(student).questions_per_day
     ordered = _ordered_topics(student, today)[:limit]
+    prefetch_related_objects(ordered, "courses")
     up_due = _effective_due_dates(student, ordered, today)
     up_reviews = {
         r.topic_id: r

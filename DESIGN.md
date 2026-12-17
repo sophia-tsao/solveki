@@ -250,12 +250,26 @@ the same way every view calls `_require_auth`.
 
 ### Data model (`backend/myapp/models.py`)
 
-- **Course** — `course_name`, `grade_level`.
-- **Topic** — `topic_name`, FK `course`, and `generator_name` (the string that
+- **Course** — `course_name`, `grade_level`, and `is_exam_prep` (true for the
+  SAT Math and ACT Math test-prep courses).
+- **Topic** — `topic_name`, many-to-many `courses` (reverse: `course.topics`),
+  and `generator_name` (the string that
   maps a topic to a generator callable). This field is the linchpin of the
   generator system. Also `learn_more_url`, the practice card's "Learn more"
   link (blank = no link), which is edited in the Django admin; see
   [Learn more links](#learn-more-links-learn_morepy).
+
+  A topic can belong to several courses. Each one is taught in exactly one
+  school course (Grade 1 to AP Calculus) and can also be listed by any number
+  of test-prep courses, which reuse curriculum topics instead of copying them.
+  So selection, SM-2 state and assignments stay per topic: practicing
+  "Factoring Quadratic" from SAT Math is the same progress as from Algebra I.
+  Where one course has to be shown for a topic (dashboard cards, teacher
+  reports, the admin), `Topic.home_course` picks the school course, or the
+  test-prep course if that's all it has (prefetch `courses` when listing).
+  `legacy_course` is the old one-course `course_id` column, kept by migration
+  0034 only because the previous revision still reads it while a deploy
+  migrates. Nothing uses it. A later migration drops it.
 - **UserTopicSelection** — per-user selection row (user, topic), unique
   together; row existence means "selected".
 - **TopicReview** — per (user, topic) SM-2 scheduling state: `ease`, `interval`,
@@ -381,6 +395,10 @@ Selection is exposed as strings, not booleans. Each topic in `view_topics` /
 `view_course_topics` carries a `selection_status` of `"selected"` |
 `"unselected"`, and each course in `view_courses` a `topic_selection_status` of
 `"all"` | `"partial"` | `"none"` derived from its topics (`_course_selection`).
+`view_topics` returns one row per (course, topic) link, so a topic shared by
+Algebra I and SAT Math appears once under each, with that course's `course_id`
+and unit. Its `id` and selection are the same in both, and the course picker
+updates every listing of a topic when it's toggled.
 The `PATCH .../select` endpoints are the exception: they still take a boolean
 `is_selected` body because they express a select/deselect *command*, distinct
 from the displayed state. The frontend applies these optimistically (flip the
@@ -871,6 +889,27 @@ the pure planning/scoring/seeding rules (`plan_calibration`, `assess_section`,
 calibration problems, and writes the resulting `UserTopicSelection` /
 `TopicReview`. The categories list course names verbatim
 from `seed_courses.CURRICULUM`, so the feature needs no schema change.
+Test-prep courses (`is_exam_prep`) are left out of the diagnostic: they aren't
+offered as a current course and are never a prior-year course, since the
+diagnostic places students by school year.
+
+### Test-prep courses (SAT Math, ACT Math)
+
+`seed_courses.EXAM_PREP_COURSES` defines SAT Math and ACT Math. Each one's topic
+list is its entry in `diagnostic_config.COURSE_UNITS`, grouped into the exam's
+own content domains:
+
+- **SAT Math** (the digital SAT): Algebra; Advanced Math; Problem-Solving and
+  Data Analysis; Geometry and Trigonometry.
+- **ACT Math**: Integrating Essential Skills; Number & Quantity; Algebra;
+  Functions; Geometry; Statistics & Probability.
+
+Every topic in them is an existing curriculum topic (a test enforces this), so
+the courses add no generators of their own. Topics were chosen where the
+generator asks what the exam asks. Generators that ask for computation the
+exams don't require (a margin-of-error formula, a least-squares fit, a
+variance) are left out. Exam content with no generator yet is listed in
+[docs/sat-act-coverage.md](docs/sat-act-coverage.md).
 
 ## Roles, classes, and assignments
 
@@ -1934,7 +1973,9 @@ problem".
 2. If it's a new module, import it in `generators/__init__.py` so its
    `@register` runs.
 3. Add a `("Some Topic", "foo")` entry to `TOPICS` in `seed_topics.py`, and
-   the topic to its course in `seed_courses.py`.
+   the topic to its course in `seed_courses.py` (and its unit in
+   `diagnostic_config.COURSE_UNITS`). If it's SAT or ACT content, also add
+   it to that course's unit in `COURSE_UNITS`.
 4. Add a default "Learn more" video for `foo` to `LEARN_MORE_VIDEOS` in
    `learn_more.py` (`test_learn_more` fails until you do). See
    [Learn more links](#learn-more-links-learn_morepy) for how the seed applies it.

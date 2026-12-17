@@ -16,8 +16,8 @@ from django.db.migrations.operations import AddField
 from django.db.models import NOT_PROVIDED
 from django.test import SimpleTestCase
 
-# NOT NULL columns added to existing tables by migrations 0029-0033, read off
-# the migration files on 2026-12-08 (nullable ones, e.g.
+# NOT NULL columns added to existing tables by migrations 0029-0035, read off
+# the migration files on 2026-12-08 (0034 and 0035 on 2026-12-10) (nullable ones, e.g.
 # settings.display_name_ct and answerrecord.assignment, need nothing).
 # The derived check below catches anything added later.
 COLUMNS_ADDED_SINCE_0029 = [
@@ -28,6 +28,7 @@ COLUMNS_ADDED_SINCE_0029 = [
     ("answerrecord", "panel_opens"),
     ("answerrecord", "unusual"),
     ("settings", "flag_count"),
+    ("course", "is_exam_prep"),     # 0034
 ]
 
 FIRST_CHECKED_MIGRATION = 29
@@ -41,7 +42,9 @@ def _added_not_null_columns():
         if app != "myapp" or int(name.split("_", 1)[0]) < FIRST_CHECKED_MIGRATION:
             continue
         for op in migration.operations:
-            if isinstance(op, AddField) and not op.field.null:
+            # A many-to-many field adds a table, not a column, so old code
+            # never writes to it.
+            if isinstance(op, AddField) and not op.field.null and not op.field.many_to_many:
                 found.append((op.model_name, op.name))
     return found
 
@@ -60,6 +63,14 @@ class DeployCompatibleColumnsTests(SimpleTestCase):
         for model_name, field_name in COLUMNS_ADDED_SINCE_0029:
             with self.subTest(column=f"{model_name}.{field_name}"):
                 self._assert_db_default(model_name, field_name)
+
+    def test_topic_keeps_the_course_id_column_the_previous_release_reads(self):
+        # 0034 moved topics to many-to-many `courses`. The previous revision
+        # still reads myapp_topic.course_id mid-deploy, so the column stays (as
+        # `legacy_course`) until a later migration drops it.
+        field = apps.get_model("myapp", "Topic")._meta.get_field("legacy_course")
+        self.assertEqual(field.column, "course_id")
+        self.assertTrue(field.null)
 
     def test_every_column_added_since_0029_has_db_default(self):
         derived = _added_not_null_columns()

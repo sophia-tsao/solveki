@@ -51,8 +51,12 @@ def _prior_course(current_course):
     the current course's. Ties (multiple courses at that grade) are broken toward
     the one in the same curriculum track (category), then by curriculum order, so
     e.g. Algebra I picks the grade below it rather than a same-grade elective.
+    Test-prep courses (SAT/ACT) aren't a school year, so they're never picked.
     """
-    below = [c for c in Course.objects.all() if c.grade_level < current_course.grade_level]
+    below = [
+        c for c in Course.objects.filter(is_exam_prep=False)
+        if c.grade_level < current_course.grade_level
+    ]
     if not below:
         return None
     top_grade = max(c.grade_level for c in below)
@@ -79,13 +83,14 @@ def _usable_topics(course):
 def diagnostic_config(request):
     """Course list (for the "current course" dropdown) plus, keyed by course id,
     the ordered Georgia-curriculum units that have at least one usable topic (for
-    the "which unit are you learning" dropdown)."""
+    the "which unit are you learning" dropdown). Test-prep courses are left
+    out: the diagnostic places a student by the school course they're in."""
     auth = _require_auth(request)
     if auth:
         return auth
 
     courses_qs = sorted(
-        Course.objects.all(),
+        Course.objects.filter(is_exam_prep=False),
         key=lambda c: course_sort_key(c.course_name, c.grade_level),
     )
     units_by_course = {}

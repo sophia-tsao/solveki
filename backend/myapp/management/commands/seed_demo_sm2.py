@@ -171,9 +171,11 @@ class Command(BaseCommand):
         for grade in sorted(grade_plan):
             picks = list(
                 Topic.objects.filter(
-                    course__grade_level=grade, generator_name__isnull=False
+                    courses__grade_level=grade, courses__is_exam_prep=False,
+                    generator_name__isnull=False,
                 )
-                .select_related("course")
+                .prefetch_related("courses")
+                .distinct()
                 .order_by("id")[: grade_plan[grade]]
             )
             if len(picks) < grade_plan[grade]:
@@ -267,7 +269,7 @@ class Command(BaseCommand):
         # Grade distribution.
         by_grade = {}
         for _, topic, *_ in rows:
-            g = topic.course.grade_level if topic.course else "?"
+            g = home.grade_level if (home := topic.home_course) else "?"
             by_grade[g] = by_grade.get(g, 0) + 1
         grades = "  ".join(f"g{g}:{by_grade[g]}" for g in sorted(by_grade))
         cal = summary["practice_days"]
@@ -281,7 +283,7 @@ class Command(BaseCommand):
         overdue = sorted(rows, key=lambda r: r[5])[:8]
         self.stdout.write("  leading the deck (most due first):")
         for bucket, topic, ease, interval, reps, due in overdue:
-            g = topic.course.grade_level if topic.course else "?"
+            g = home.grade_level if (home := topic.home_course) else "?"
             over = (today - due).days
             when = "due today" if over == 0 else (
                 f"{over}d overdue" if over > 0 else f"in {-over}d"

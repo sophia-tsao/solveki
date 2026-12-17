@@ -223,12 +223,11 @@ class ServedProblemQualityTests(TestCase):
         # so `_make_problem_for_topic` can be exercised exactly as in production.
         course = Course.objects.create(course_name="Test", grade_level=0)
         cls.topics = [
-            Topic.objects.create(
-                topic_name=topic_name, course=course, generator_name=gen
-            )
+            Topic.objects.create(topic_name=topic_name, generator_name=gen)
             for topic_name, gen in TOPICS
             if gen is not None
         ]
+        course.topics.add(*cls.topics)
 
     def test_every_seeded_topic_serves_typeable_problems(self):
         random.seed(0)
