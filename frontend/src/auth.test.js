@@ -27,6 +27,17 @@ describe('apiFetch', () => {
     expect(options.credentials).toBe('include');
   });
 
+  it('drops a trailing slash from the configured API URL', async () => {
+    // A base URL ending in "/" sent every request to "//deck/" (2026-12-22).
+    vi.stubEnv('VITE_API_URL', 'https://api.example/');
+    vi.resetModules();
+    const { apiFetch: freshApiFetch } = await import('./auth.js');
+    fetch.mockResolvedValue(mockResponse());
+    await freshApiFetch('/deck/');
+    expect(fetch.mock.calls[0][0]).toBe('https://api.example/deck/');
+    vi.unstubAllEnvs();
+  });
+
   it('merges caller options over the defaults', async () => {
     fetch.mockResolvedValue(mockResponse());
     await apiFetch('/auth/logout/', { method: 'POST' });

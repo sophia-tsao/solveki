@@ -7,7 +7,9 @@ import { createLogger } from './logger.js';
 
 const log = createLogger('api');
 
-const API_URL = import.meta.env.VITE_API_URL;
+// Without a trailing slash: paths start with one, and a configured
+// "https://api.example/" made every request go to "//deck/" (seen 2026-12-22).
+const API_URL = (import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '');
 
 // The client's local calendar day as YYYY-MM-DD. Deck endpoints take this as a
 // `today` query param so the daily deck resets at the user's local midnight,

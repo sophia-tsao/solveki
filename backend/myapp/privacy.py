@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import threading
+import time
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.conf import settings as django_settings
@@ -110,7 +111,12 @@ def _load_kms_dek(key_name):
         except IntegrityError:
             # Another instance created it first; use theirs.
             row = WrappedKey.objects.get(label=NAME_KEY_LABEL)
-    return _kms_unwrap(row.kms_key, bytes(row.wrapped))
+    # Timed because it runs once per server process, inside whichever request
+    # first needs a name (normally /auth/me/), unless startup loaded it already.
+    start = time.perf_counter()
+    dek = _kms_unwrap(row.kms_key, bytes(row.wrapped))
+    logger.info("Unwrapped the name-encryption key with KMS in %.1fms", (time.perf_counter() - start) * 1000)
+    return dek
 
 
 def _dev_dek():

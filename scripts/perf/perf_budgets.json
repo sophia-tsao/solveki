@@ -3,7 +3,7 @@
   "endpoints": {
     "first_request": {
       "server_ms": 3000,
-      "why": "first request on the new instance; includes waking Neon if staging sat idle"
+      "why": "first request on the new instance (a sign-in); includes waking Neon if staging sat idle"
     },
     "first_deck_build": {
       "server_ms": 4000,
@@ -28,6 +28,14 @@
     "dashboard": {
       "server_ms": 1500,
       "why": "student dashboard"
+    },
+    "after_idle_auth_me": {
+      "server_ms": 2000,
+      "why": "signed-in session check after Neon suspended; took 14300 in production on 2026-12-22"
+    },
+    "after_idle_deck_load": {
+      "server_ms": 2000,
+      "why": "reopening today's deck after an idle spell; the deck after a long idle took 12800 in production on 2026-12-22"
     }
   }
 }

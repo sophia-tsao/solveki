@@ -52,4 +52,4 @@ class ServerTimingTests(TestCase):
     def test_responses_carry_server_time(self):
         # scripts/perf_check.py budgets this number on staging.
         header = Client().get("/auth/me/")["Server-Timing"]
-        self.assertRegex(header, r"^app;dur=\d+(\.\d+)?$")
+        self.assertRegex(header, r"^app;dur=\d+(\.\d+)?, ")

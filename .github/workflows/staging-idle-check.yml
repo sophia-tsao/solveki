@@ -5,6 +5,11 @@ name: Staging idle check
 # requests that need the database and require every one to succeed. On
 # 2026-12-03 the first request after a quiet spell failed with a 500.
 #
+# It also times the first signed-in requests after the idle spell against the
+# after_idle_* budgets in scripts/perf/perf_budgets.json: on 2026-12-22 every
+# request here returned 200, yet in production /auth/me/ took 14.3 s and
+# /deck/ 12.8 s after a quiet spell.
+#
 # Runs after each staging deploy (called by staging-deploy.yml, so it tests the
 # commit that was just deployed), on a schedule, and by hand. The CI tests
 # cover each commit.
@@ -30,7 +35,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Requests after an idle spell must all succeed
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Requests after an idle spell must all succeed, in time
+        env:
+          PERF_LOGIN_TOKEN: ${{ secrets.PERF_LOGIN_TOKEN }}
         run: |
           # The bogus session cookie makes /auth/me/ look the session up in the
           # database (sessions are DB-backed), so this exercises a real query
@@ -47,9 +60,13 @@ jobs:
             return $failed
           }
           probe warm-up
-          echo "Idling ${IDLE_SECONDS}s so Neon suspends..."
-          sleep "$IDLE_SECONDS"
+          # Signs in, idles IDLE_SECONDS, then times a signed-in /auth/me/ and
+          # /deck/: the first requests after the idle spell. Its verdict waits
+          # until the probe below has run too, so one run reports both.
+          slow=0
+          python scripts/perf/perf_check.py --idle "$IDLE_SECONDS" || slow=1
           if ! probe after-idle; then
             echo "::error::A request after the idle spell failed. Check the staging logs for 'SSL connection has been closed unexpectedly'."
             exit 1
           fi
+          [ "$slow" = 0 ] || { echo "::error::Requests after the idle spell were over budget (see above)."; exit 1; }

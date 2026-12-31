@@ -166,6 +166,10 @@ DATABASES = {
         ssl_require=_DATABASE_URL.startswith('postgres') and 'sslmode=disable' not in _DATABASE_URL,
     )
 }
+# The stock Postgres backend plus a timer on each new connection, so a slow
+# connect (Neon waking up) shows in the request log (see config/db/base.py).
+if DATABASES['default'].get('ENGINE') == 'django.db.backends.postgresql':
+    DATABASES['default']['ENGINE'] = 'config.db'
 
 
 # Password validation

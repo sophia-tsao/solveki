@@ -1867,8 +1867,36 @@ generator of the same name. `_finish_problem` strips the solution's `$` and
 rounds any long decimal in the problem and solution to the nearest thousandth,
 adding "Round to the nearest thousandth if necessary." when that changed the
 answer. It leaves the steps' exact values alone. Both `mathgenerator` and the
-generators package are imported lazily, because the first import warms up
-sympy (see the dirty flag above).
+generators package are imported inside the functions that need them, so tests
+and management commands that never make a problem don't pay for sympy. The
+server doesn't wait for the first problem, though: `config/wsgi.py` imports
+them and makes one problem per generator at startup (`warm_generators`).
+
+#### Startup warm-ups
+
+Everything the first request on a new server process would otherwise pay for
+is done in `config/wsgi.py`. gunicorn runs it with `--preload`, inside Cloud
+Run's startup CPU boost and before the instance takes traffic:
+
+- **Generators** (`problems.warm_generators`): importing sympy, scipy and
+  mathgenerator in the first `/deck/` request made it take 12.8 s in production
+  on 2026-12-22 (about 17 s on 2026-12-03 and 2026-12-08).
+- **Database and name key** (`myapp/startup.py`): the first `/auth/me/` took
+  14.3 s on 2026-12-22, opening a database connection to a Neon compute that
+  had suspended and unwrapping the name-encryption key with KMS. Startup opens
+  a connection and loads the key, which gunicorn's forked worker inherits, then
+  closes the connection so the two processes don't share it.
+
+A warm-up that fails logs `Warm-up: ...` and startup carries on, so a KMS or
+database outage can't stop the server from starting. The `cold start` log line
+reports each warm-up's time and result, and the staging deploy fails if either
+the database or the key warm-up didn't succeed.
+
+Each request's log line and `Server-Timing` header split out time in queries,
+the query count, and time spent opening connections (`config/db/base.py`).
+`scripts/perf/perf_check.py` checks latency budgets on staging after each deploy
+and, from `staging-idle-check.yml`, after an idle spell long enough for Neon to
+suspend.
 
 ### Wiring topics to generators (`management/commands/seed_topics.py`)
 

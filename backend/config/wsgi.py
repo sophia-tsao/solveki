@@ -46,14 +46,31 @@ from myapp.views.problems import warm_generators
 _warmed = warm_generators()
 _t_warm = time.perf_counter()
 
+# The first request also paid to open a database connection (and wake Neon)
+# and to unwrap the name-encryption key with KMS: /auth/me/ took 14.3 s on
+# 2026-12-22. Do both now, then close the connection before gunicorn forks the
+# worker. Neither stops startup if it fails; see myapp/startup.py.
+from myapp import startup
+
+_db_ok = startup.warm_database()
+_t_db = time.perf_counter()
+_key_ok = startup.warm_name_key()
+_t_key = time.perf_counter()
+startup.close_connections()
+
 logging.getLogger('myapp.startup').info(
     'cold start (pid %d): import django=%.3fs, get_wsgi_application=%.3fs, '
-    'URLconf+views import=%.3fs, generator warm-up (%d)=%.3fs, total wsgi load=%.3fs',
+    'URLconf+views import=%.3fs, generator warm-up (%d)=%.3fs, '
+    'database warm-up (%s)=%.3fs, name key warm-up (%s)=%.3fs, total wsgi load=%.3fs',
     os.getpid(),
     _t_import - _t_start,
     _t_setup - _t_import,
     _t_urls - _t_setup,
     _warmed,
     _t_warm - _t_urls,
-    _t_warm - _t_start,
+    'ok' if _db_ok else 'failed',
+    _t_db - _t_warm,
+    'ok' if _key_ok else 'failed',
+    _t_key - _t_db,
+    _t_key - _t_start,
 )

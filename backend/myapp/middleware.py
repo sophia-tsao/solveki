@@ -4,6 +4,7 @@ import logging
 import time
 
 from django.conf import settings
+from django.db import connection
 from django.http import JsonResponse
 
 logger = logging.getLogger('myapp.request')
@@ -18,25 +19,50 @@ class RequestLoggingMiddleware:
     see whether a slow request was cold start or real work. Logged at INFO on
     the ``myapp.request`` logger, so it appears wherever ``myapp`` logs go.
 
-    The same time goes out in a ``Server-Timing: app;dur=<ms>`` header, so the
-    staging performance check (scripts/perf_check.py) can budget server time
-    without the network between GitHub and Cloud Run in the number.
+    The line also splits out the database: time in queries, how many ran, and
+    time spent opening connections (config/db/base.py). A slow request with a
+    small db time is CPU or an outside call (e.g. KMS); a big connect time is
+    Neon waking up.
+
+    The same times go out in a ``Server-Timing: app;dur=<ms>, db;dur=<ms>,
+    connect;dur=<ms>`` header, so the staging performance check
+    (scripts/perf/perf_check.py) can budget server time without the network
+    between GitHub and Cloud Run in the number.
     """
 
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
+        conn = connection  # this thread's default-database wrapper
+        conn.connect_ms = 0.0  # read back below; only the timed backend adds to it
+        db = {'ms': 0.0, 'queries': 0}
+
+        def timed(execute, sql, params, many, context):
+            query_start = time.perf_counter()
+            try:
+                return execute(sql, params, many, context)
+            finally:
+                db['ms'] += (time.perf_counter() - query_start) * 1000
+                db['queries'] += 1
+
         start = time.perf_counter()
-        response = self.get_response(request)
+        with conn.execute_wrapper(timed):
+            response = self.get_response(request)
         duration_ms = (time.perf_counter() - start) * 1000
-        response['Server-Timing'] = f'app;dur={duration_ms:.1f}'
+        connect_ms = conn.connect_ms
+        response['Server-Timing'] = (
+            f'app;dur={duration_ms:.1f}, db;dur={db["ms"]:.1f}, connect;dur={connect_ms:.1f}'
+        )
         logger.info(
-            '%s %s -> %s in %.1fms',
+            '%s %s -> %s in %.1fms (db %.1fms in %d queries, connect %.1fms)',
             request.method,
             request.get_full_path(),
             response.status_code,
             duration_ms,
+            db['ms'],
+            db['queries'],
+            connect_ms,
         )
         return response
 

@@ -178,3 +178,25 @@ class ColdStartBudgetTests(TestCase):
             ms, 250,
             f"The first problem after startup took {ms:.0f} ms: are the generators loaded lazily again?",
         )
+
+
+class SeedPerfAccountTests(TestCase):
+    """seed_perf_account builds the account the staging check signs in as.
+
+    staging-deploy.yml runs it on every deploy, so a schema change that breaks
+    it (as `Topic.course` -> `Topic.courses` once did) must fail here first.
+    """
+
+    def test_seeds_and_reseeds_the_perf_account(self):
+        from django.contrib.auth import get_user_model
+        from django.core.management import call_command
+
+        course = make_course()
+        for name in sorted(LOCAL_GENERATORS)[:15]:
+            make_topic(course, topic_name=name, generator_name=name)
+        for _ in range(2):  # a re-run resets rather than duplicates
+            call_command("seed_perf_account", stdout=open(os.devnull, "w"))
+        user = get_user_model().objects.get(username="seed_perf_stu")
+        self.assertEqual(user.topic_selections.count(), 12)
+        self.assertEqual(TopicReview.objects.filter(user=user).count(), 10)
+        self.assertEqual(Settings.load(user).role, Settings.STUDENT)

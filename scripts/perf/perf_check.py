@@ -12,7 +12,14 @@ sample from a noisy neighbour doesn't fail the run.
 Signs in as the perf account through auth/perf-login/ (X-Perf-Token header).
 Standard library only, so the workflow needs no installs.
 
+With --idle SECONDS it instead checks the slow case seen in production on
+2026-12-22 (/auth/me/ 14.3 s, then /deck/ 12.8 s): it signs in and loads a
+deck, sits idle long enough for Neon to suspend, then times a signed-in
+/auth/me/ and /deck/ against the after_idle_* budgets. Run by
+staging-idle-check.yml.
+
     API=https://... PERF_LOGIN_TOKEN=... python scripts/perf/perf_check.py
+    API=https://... PERF_LOGIN_TOKEN=... python scripts/perf/perf_check.py --idle 420
 """
 import datetime
 import http.cookiejar
@@ -50,6 +57,8 @@ def request(method, path, headers=None):
     match = re.search(r"app;dur=([\d.]+)", timing)
     if not match:
         sys.exit(f"::error::{method} {path} has no Server-Timing header; is the new code deployed?")
+    # The db/connect split says where a slow request's time went.
+    print(f"{method} {path}: {timing} (total {total:.0f} ms)", flush=True)
     return float(match.group(1)), total
 
 
@@ -69,7 +78,9 @@ def p95(values):
 def measure(name):
     """`SAMPLES` (server, total) pairs for endpoint `name`."""
     if name == "first_request":
-        return [request("GET", "/auth/me/")]
+        # Signed in, unlike a bare /auth/me/: it looks up the session and the
+        # user, like the 14.3 s /auth/me/ on 2026-12-22.
+        return [login()]
     if name == "first_deck_build":
         login()
         return [deck()]
@@ -90,24 +101,52 @@ def measure(name):
     return [request("GET", paths[name]) for _ in range(SAMPLES)]
 
 
-def main():
+def check(rows, failures, name, samples):
+    """Record endpoint `name`'s samples in `rows`; add to `failures` if over budget."""
+    budget = BUDGETS["endpoints"][name]
+    server = p95([s for s, _ in samples])
+    total = p95([t for _, t in samples])
+    ok = server <= budget["server_ms"]
+    rows.append((name, len(samples), server, total, budget["server_ms"], ok))
+    if not ok:
+        failures.append(
+            f"{name}: server p95 {server:.0f} ms > budget {budget['server_ms']} ms ({budget['why']})"
+        )
+
+
+def after_deploy():
+    rows, failures = [], []
     # Order matters: the first two must run before anything warms the instance.
     order = ["first_request", "first_deck_build", "login", "deck_build", "deck_load", "auth_me", "dashboard"]
-    rows, failures = [], []
     for name in order:
-        budget = BUDGETS["endpoints"][name]
         samples = measure(name)
-        server = p95([s for s, _ in samples])
-        if server > budget["server_ms"] and not name.startswith("first_"):
+        over = p95([s for s, _ in samples]) > BUDGETS["endpoints"][name]["server_ms"]
+        if over and not name.startswith("first_"):
             samples = measure(name)  # one retry: is it real or a noisy sample?
-            server = p95([s for s, _ in samples])
-        total = p95([t for _, t in samples])
-        ok = server <= budget["server_ms"]
-        rows.append((name, len(samples), server, total, budget["server_ms"], ok))
-        if not ok:
-            failures.append(
-                f"{name}: server p95 {server:.0f} ms > budget {budget['server_ms']} ms ({budget['why']})"
-            )
+        check(rows, failures, name, samples)
+    return rows, failures
+
+
+def after_idle(seconds):
+    """Warm up, idle `seconds`, then time the first signed-in requests (no retries)."""
+    rows, failures = [], []
+    login()
+    deck()
+    print(f"Idling {seconds}s so Neon suspends...", flush=True)
+    time.sleep(seconds)
+    # Keep the session from before the idle: perf-login would clear the deck.
+    check(rows, failures, "after_idle_auth_me", [request("GET", "/auth/me/")])
+    check(rows, failures, "after_idle_deck_load", [deck()])
+    return rows, failures
+
+
+def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--idle":
+        title = "Staging performance after an idle spell"
+        rows, failures = after_idle(int(sys.argv[2]))
+    else:
+        title = "Staging performance"
+        rows, failures = after_deploy()
 
     table = [
         "| Check | Samples | Server p95 | Total p95 | Budget | |",
@@ -119,7 +158,7 @@ def main():
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as f:
-            f.write("## Staging performance\n\n" + "\n".join(table) + "\n")
+            f.write(f"## {title}\n\n" + "\n".join(table) + "\n")
     for failure in failures:
         print(f"::error::{failure}")
     sys.exit(1 if failures else 0)

@@ -34,6 +34,8 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # Holds the GCP_DEPLOY_SA variable (the staging deployer service account).
+    environment: backend-staging
     permissions:
       contents: read
       id-token: write  # for the keyless Google Cloud sign-in
@@ -86,11 +88,36 @@ jobs:
           DATABASE_URL=$(gcloud secrets versions access latest --secret solveki-staging-database-url)
           echo "::add-mask::$DATABASE_URL"
           DEBUG=1 DATABASE_URL="$DATABASE_URL" python manage.py migrate --noinput
+          # The account perf_check.py signs in as; re-seeding keeps its history
+          # dated relative to today.
+          DEBUG=1 DATABASE_URL="$DATABASE_URL" python manage.py seed_perf_account
 
       - name: Deploy the staging backend
         run: |
           # A source deploy keeps the service's env vars and secrets.
           gcloud run deploy "$SERVICE" --source backend --region "$REGION" --quiet
+
+      - name: Check the new instance's startup warm-ups
+        run: |
+          # config/wsgi.py loads the generators, opens the database and unwraps
+          # the name key before the instance takes traffic, and logs one
+          # "cold start" line saying whether each worked. A failed warm-up
+          # doesn't stop the server, so without this check nobody would notice
+          # until a student waited (14.3 s for /auth/me/ on 2026-12-22).
+          revision=$(gcloud run services describe "$SERVICE" --region "$REGION" \
+            --format 'value(status.latestReadyRevisionName)')
+          for i in $(seq 1 12); do
+            line=$(gcloud logging read --freshness 30m --limit 1 --format 'value(textPayload)' \
+              "resource.type=cloud_run_revision AND resource.labels.revision_name=\"$revision\" AND textPayload:\"cold start\"")
+            [ -n "$line" ] && break
+            sleep 10
+          done
+          echo "$line"
+          [ -n "$line" ] || { echo "::error::No cold-start line from $revision."; exit 1; }
+          case "$line" in
+            *"database warm-up (ok)"*"name key warm-up (ok)"*) ;;
+            *) echo "::error::A startup warm-up failed on $revision; see its logs for 'Warm-up:'."; exit 1 ;;
+          esac
 
   performance:
     needs: deploy
@@ -109,3 +136,4 @@ jobs:
   idle-check:
     needs: performance
     uses: ./.github/workflows/staging-idle-check.yml
+    secrets: inherit  # PERF_LOGIN_TOKEN, for the signed-in after-idle timings

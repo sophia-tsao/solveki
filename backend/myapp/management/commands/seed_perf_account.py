@@ -43,8 +43,8 @@ class Command(BaseCommand):
         rng = random.Random(20261208)  # same history on every run
         today = timezone.localdate()
         topics = list(
-            Topic.objects.filter(generator_name__in=list(LOCAL_GENERATORS), course__isnull=False)
-            .order_by("course_id", "id")
+            Topic.objects.filter(generator_name__in=list(LOCAL_GENERATORS), courses__isnull=False)
+            .distinct().order_by("id")
         )
         if len(topics) < TOPICS:
             raise CommandError(f"Only {len(topics)} usable topics; run seed_topics and seed_courses first.")
