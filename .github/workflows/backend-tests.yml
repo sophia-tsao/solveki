@@ -114,8 +114,28 @@ jobs:
           pip install .
           # main's settings may predate the sslmode=disable opt-out and insist
           # on SSL, which the CI Postgres doesn't offer; override it here.
-          echo 'from config.settings import *  # noqa' > "$RUNNER_TEMP/compat_settings.py"
-          echo 'DATABASES["default"].setdefault("OPTIONS", {})["sslmode"] = "disable"' >> "$RUNNER_TEMP/compat_settings.py"
+          #
+          # main's TransactionTestCases empty the tables main knows about
+          # between tests. A table only the branch has (e.g. a join table) can
+          # reference them, and Postgres then refuses the TRUNCATE ("cannot
+          # truncate a table referenced in a foreign key constraint"; every
+          # staging run since 2026-12-17). Cascading also empties the branch's
+          # own tables, which is what a test reset should do.
+          cat > "$RUNNER_TEMP/compat_settings.py" <<'PY'
+          from config.settings import *  # noqa
+          from django.db.backends.postgresql.operations import DatabaseOperations as _Ops
+
+          DATABASES["default"].setdefault("OPTIONS", {})["sslmode"] = "disable"
+
+          _sql_flush = _Ops.sql_flush
+
+
+          def _cascading_sql_flush(self, style, tables, *, reset_sequences=False, allow_cascade=False):
+              return _sql_flush(self, style, tables, reset_sequences=reset_sequences, allow_cascade=True)
+
+
+          _Ops.sql_flush = _cascading_sql_flush
+          PY
           export PYTHONPATH="$RUNNER_TEMP:$PWD" DJANGO_SETTINGS_MODULE=compat_settings
           # --keepdb reuses the branch-migrated test_solveki. Migrations main
           # doesn't know about are ignored, so the schema stays the branch's.
